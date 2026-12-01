@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/els0r/goProbe/v4/pkg/api"
@@ -162,6 +164,7 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 	}
 
 	c.client = &http.Client{
+		CheckRedirect: sameOriginRedirect,
 		// trace propagation is enabled by default
 		Transport: &transport{
 			rt: otelhttp.NewTransport(
@@ -170,9 +173,47 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 			requestLogging: c.requestLogging,
 			clientName:     c.name,
 			authorization:  c.authorization(),
+			origin:         c.origin(),
 		},
 	}
 	return c
+}
+
+// maxRedirects is the number of redirects a client follows, as http.Client does by default
+const maxRedirects = 10
+
+// origin identifies the scheme and host a request is sent to
+type origin struct {
+	scheme string
+	host   string
+}
+
+func originOf(u *url.URL) origin {
+	return origin{scheme: strings.ToLower(u.Scheme), host: strings.ToLower(u.Host)}
+}
+
+// origin returns the origin the client is configured for. The client's credential is bound
+// to it. If the configured address cannot be parsed, the zero origin is returned, which
+// matches no request
+func (c *DefaultClient) origin() origin {
+	u, err := url.Parse(c.NewURL(""))
+	if err != nil {
+		return origin{}
+	}
+	return originOf(u)
+}
+
+// sameOriginRedirect follows redirects only within the origin of the initial request, so
+// that neither the client's credential nor one set by a custom transport reaches another origin
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	from, to := originOf(via[0].URL), originOf(req.URL)
+	if from != to {
+		return fmt.Errorf("refusing redirect from %s://%s to different origin %s://%s", from.scheme, from.host, to.scheme, to.host)
+	}
+	return nil
 }
 
 // authorization returns the value of the Authorization header sent with every request
@@ -196,6 +237,7 @@ type transport struct {
 	requestLogging bool
 	clientName     string
 	authorization  string
+	origin         origin
 }
 
 // RoundTrip implements the http.RoundTripper interface, adding tracing and
@@ -208,7 +250,8 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("User-Agent", t.clientName)
 	r.Header.Set(server.RuntimeIDHeaderKey, info.RuntimeID())
-	if t.authorization != "" && r.Header.Get("Authorization") == "" {
+	// the credential is bound to the configured origin
+	if t.authorization != "" && r.Header.Get("Authorization") == "" && originOf(r.URL) == t.origin {
 		r.Header.Set("Authorization", t.authorization)
 	}
 
