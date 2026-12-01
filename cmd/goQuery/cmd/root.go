@@ -190,7 +190,8 @@ set, goQuery will attempt to run queries using the specified query server as opp
 	)
 	pflags.String(conf.QueryServerTokenFile, "",
 		`File holding the Bearer token presented to the query server. The token can also be
-set via the "`+conf.QueryServerToken+`" config file key or the `+queryServerTokenEnv+` environment variable
+set via the "`+conf.QueryServerToken+`" config file key or the `+queryServerTokenEnv+` environment variable.
+Exactly one of these sources may be used
 `,
 	)
 	pflags.StringP(conf.QueryDBPath, "d", "",

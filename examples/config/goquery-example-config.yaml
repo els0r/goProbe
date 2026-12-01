@@ -10,7 +10,7 @@ query:
     addr: "https://global-query.example.com:8146"
     # token-file names a file holding the Bearer token presented to a global-query server that enforces
     # scoped queries. Alternatively, the token can be set via the key "token" or the environment variable
-    # QUERY_SERVER_TOKEN. Only one of token-file and token may be set. The token is only sent over https://,
+    # QUERY_SERVER_TOKEN. Only one of the three may be set. The token is only sent over https://,
     # a unix socket or to a loopback address; goQuery refuses to send it in cleartext to a remote host
     # token-file: /etc/goquery/token
   # timeout specifies the timeout for queries. The parameter is used for both query modes

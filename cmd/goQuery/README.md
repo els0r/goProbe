@@ -57,7 +57,7 @@ If the query server enforces scoped queries (an authorizer is configured), `goQu
 - the `query.server.token` key of the configuration file,
 - the `QUERY_SERVER_TOKEN` environment variable.
 
-There is deliberately no flag carrying the token itself, so that it never shows up in the process list. Setting both a token file and a token is an error.
+There is deliberately no flag carrying the token itself, so that it never shows up in the process list. Setting the token by more than one of these sources is an error; none of them overrides another.
 
 The token is only sent over a protected connection: an `https://` address, a `unix:` socket or a loopback address (`localhost`, `127.0.0.0/8`, `::1`). A remote address without a scheme (`host:port`) defaults to `http://`, so `goQuery` refuses to send the token there. The token is never sent to a different origin: redirects leaving the configured scheme and host are refused.
 

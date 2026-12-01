@@ -12,64 +12,78 @@ import (
 )
 
 func TestQueryServerToken(t *testing.T) {
-	writeFile := func(t *testing.T, content string) string {
+	writeFile := func(t *testing.T, name, content string) string {
 		t.Helper()
-		path := filepath.Join(t.TempDir(), "token")
+		path := filepath.Join(t.TempDir(), name)
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 		return path
 	}
 
 	tests := []struct {
-		name      string
-		token     string // set via config file / viper
-		env       string // QUERY_SERVER_TOKEN
-		tokenFile func(t *testing.T) string
-		expected  string
-		expectErr bool
+		name        string
+		configToken string // query.server.token in a config file read by viper
+		env         string // QUERY_SERVER_TOKEN
+		tokenFile   func(t *testing.T) string
+		expected    string
+		expectErr   string
 	}{
 		{name: "no credential", expected: ""},
-		{name: "config", token: "from-config", expected: "from-config"},
+		{name: "config", configToken: "from-config", expected: "from-config"},
 		{name: "environment", env: "from-env", expected: "from-env"},
 		{
 			name:      "file with trailing newline",
-			tokenFile: func(t *testing.T) string { return writeFile(t, "from-file\n") },
+			tokenFile: func(t *testing.T) string { return writeFile(t, "token", "from-file\n") },
 			expected:  "from-file",
 		},
 		{
 			name:      "empty file",
-			tokenFile: func(t *testing.T) string { return writeFile(t, " \n") },
-			expectErr: true,
+			tokenFile: func(t *testing.T) string { return writeFile(t, "token", " \n") },
+			expectErr: "is empty",
 		},
 		{
 			name:      "missing file",
 			tokenFile: func(t *testing.T) string { return filepath.Join(t.TempDir(), "absent") },
-			expectErr: true,
+			expectErr: "failed to read",
 		},
 		{
-			name:      "token and file are ambiguous",
-			token:     "from-config",
-			tokenFile: func(t *testing.T) string { return writeFile(t, "from-file") },
-			expectErr: true,
+			name:        "config and file are ambiguous",
+			configToken: "from-config",
+			tokenFile:   func(t *testing.T) string { return writeFile(t, "token", "from-file") },
+			expectErr:   "got query.server.token-file, query.server.token",
+		},
+		{
+			name:        "config and environment are ambiguous",
+			configToken: "from-config",
+			env:         "from-env",
+			expectErr:   "got query.server.token, QUERY_SERVER_TOKEN",
+		},
+		{
+			name:      "environment and file are ambiguous",
+			env:       "from-env",
+			tokenFile: func(t *testing.T) string { return writeFile(t, "token", "from-file") },
+			expectErr: "got query.server.token-file, QUERY_SERVER_TOKEN",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("QUERY_SERVER_TOKEN", tt.env)
-			// an override, even an empty one, would shadow the environment
-			if tt.token != "" {
-				viper.Set(conf.QueryServerToken, tt.token)
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			t.Setenv(queryServerTokenEnv, tt.env)
+
+			config := "query:\n  server:\n    addr: unix:/run/global-query.sock\n"
+			if tt.configToken != "" {
+				config += "    token: " + tt.configToken + "\n"
 			}
-			t.Cleanup(func() { viper.Set(conf.QueryServerToken, nil) })
-			tokenFile := ""
+			viper.SetConfigFile(writeFile(t, "goquery.yaml", config))
+			require.NoError(t, viper.ReadInConfig())
+
 			if tt.tokenFile != nil {
-				tokenFile = tt.tokenFile(t)
+				viper.Set(conf.QueryServerTokenFile, tt.tokenFile(t))
 			}
-			viper.Set(conf.QueryServerTokenFile, tokenFile)
-			t.Cleanup(func() { viper.Set(conf.QueryServerTokenFile, "") })
 
 			token, err := queryServerToken()
-			if tt.expectErr {
-				require.Error(t, err)
+			if tt.expectErr != "" {
+				require.ErrorContains(t, err, tt.expectErr)
 				return
 			}
 			require.NoError(t, err)
