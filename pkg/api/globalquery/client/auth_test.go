@@ -214,7 +214,14 @@ func TestClients_SendIdenticalHeaders(t *testing.T) {
 			_, err := runQuery(context.Background(), newRunner(addr, client.WithAPIKey("legacy")))
 			require.Error(t, err, "a digest key is not a Bearer credential")
 
-			headers := <-received
+			// the proxy records the headers before it responds, so they are present once the
+			// query returned; if the client failed before sending, fail instead of blocking
+			var headers http.Header
+			select {
+			case headers = <-received:
+			default:
+				t.Fatal("server received no request")
+			}
 			assert.Equal(t, "digest legacy", headers.Get("Authorization"))
 			assert.Equal(t, info.RuntimeID(), headers.Get(server.RuntimeIDHeaderKey))
 		})
