@@ -93,3 +93,43 @@ func TestDefaultClient_SameOriginRedirect_KeepsCredential(t *testing.T) {
 		t.Fatal("redirect target received no request")
 	}
 }
+
+// stubTransport answers every request with 200 without dialing and records its Authorization header
+type stubTransport struct{ received chan string }
+
+func (s stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.received <- r.Header.Get("Authorization")
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+}
+
+func TestDefaultClient_BearerToken_RequiresProtectedConnection(t *testing.T) {
+	tests := []struct {
+		name      string
+		addr      string
+		opt       Option
+		expectErr bool
+	}{
+		{name: "bare host:port defaults to http", addr: "query.example.com:8146", opt: WithBearerToken("s3cr3t"), expectErr: true},
+		{name: "remote http", addr: "http://query.example.com:8146", opt: WithBearerToken("s3cr3t"), expectErr: true},
+		{name: "remote https", addr: "https://query.example.com:8146", opt: WithBearerToken("s3cr3t")},
+		{name: "unix socket", addr: "unix:/run/global-query.sock", opt: WithBearerToken("s3cr3t")},
+		{name: "loopback IPv4", addr: "http://127.0.0.1:8146", opt: WithBearerToken("s3cr3t")},
+		{name: "loopback IPv6", addr: "http://[::1]:8146", opt: WithBearerToken("s3cr3t")},
+		{name: "localhost", addr: "localhost:8146", opt: WithBearerToken("s3cr3t")},
+		{name: "legacy digest key over remote http", addr: "http://query.example.com:8146", opt: WithAPIKey("legacy")},
+		{name: "no credential over remote http", addr: "http://query.example.com:8146", opt: WithName("test")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := stubTransport{received: make(chan string, 1)}
+			err := get(t, NewDefault(tt.addr, tt.opt, WithTransport(stub)))
+			if tt.expectErr {
+				require.ErrorIs(t, err, ErrCleartextCredential)
+				assert.Empty(t, stub.received, "request was sent")
+				return
+			}
+			require.NoError(t, err)
+			assert.Len(t, stub.received, 1)
+		})
+	}
+}

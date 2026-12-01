@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -34,6 +35,11 @@ type DefaultClient struct {
 	hostAddr string
 	key      string
 	token    string
+
+	// origin is the origin the credential is bound to. credentialErr is set if the credential
+	// must not be sent to it
+	origin        origin
+	credentialErr error
 
 	name string
 
@@ -163,6 +169,8 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 		c.hostAddr = addr
 	}
 
+	c.origin = c.configuredOrigin()
+	c.credentialErr = c.credentialError(unixSocketFile != "")
 	c.client = &http.Client{
 		CheckRedirect: sameOriginRedirect,
 		// trace propagation is enabled by default
@@ -173,10 +181,38 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 			requestLogging: c.requestLogging,
 			clientName:     c.name,
 			authorization:  c.authorization(),
-			origin:         c.origin(),
+			origin:         c.origin,
+			credentialErr:  c.credentialErr,
 		},
 	}
 	return c
+}
+
+// ErrCleartextCredential is returned for requests that would send the client's Bearer token
+// unencrypted to a remote host
+var ErrCleartextCredential = errors.New("refusing to send bearer token in cleartext")
+
+// credentialError returns the error with which requests are refused if the client's Bearer
+// token would be sent in cleartext to a remote origin. Unix sockets and loopback addresses
+// do not leave the host and are exempt
+func (c *DefaultClient) credentialError(unixSocket bool) error {
+	if c.token == "" || unixSocket || c.origin.scheme == "https" || isLoopback(c.origin.host) {
+		return nil
+	}
+	return fmt.Errorf("%w to %s://%s: use an https:// address, a unix socket or a loopback address",
+		ErrCleartextCredential, c.origin.scheme, c.origin.host)
+}
+
+// isLoopback returns whether host (with an optional port) denotes the local host
+func isLoopback(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // maxRedirects is the number of redirects a client follows, as http.Client does by default
@@ -192,10 +228,10 @@ func originOf(u *url.URL) origin {
 	return origin{scheme: strings.ToLower(u.Scheme), host: strings.ToLower(u.Host)}
 }
 
-// origin returns the origin the client is configured for. The client's credential is bound
+// configuredOrigin returns the origin the client is configured for. The client's credential is bound
 // to it. If the configured address cannot be parsed, the zero origin is returned, which
 // matches no request
-func (c *DefaultClient) origin() origin {
+func (c *DefaultClient) configuredOrigin() origin {
 	u, err := url.Parse(c.NewURL(""))
 	if err != nil {
 		return origin{}
@@ -238,6 +274,7 @@ type transport struct {
 	clientName     string
 	authorization  string
 	origin         origin
+	credentialErr  error
 }
 
 // RoundTrip implements the http.RoundTripper interface, adding tracing and
@@ -252,6 +289,13 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r.Header.Set(server.RuntimeIDHeaderKey, info.RuntimeID())
 	// the credential is bound to the configured origin
 	if t.authorization != "" && r.Header.Get("Authorization") == "" && originOf(r.URL) == t.origin {
+		if t.credentialErr != nil {
+			// a RoundTripper must close the request body, also on error
+			if r.Body != nil {
+				return nil, errors.Join(t.credentialErr, r.Body.Close())
+			}
+			return nil, t.credentialErr
+		}
 		r.Header.Set("Authorization", t.authorization)
 	}
 
@@ -319,7 +363,16 @@ func (c *DefaultClient) Modify(_ context.Context, req *httpc.Request) *httpc.Req
 	if c.timeout > 0 {
 		req = req.Timeout(c.timeout)
 	}
-	return req
+	// refuse a request the transport would refuse before it is sent, so that it isn't retried
+	return req.ModifyRequest(c.checkCredential)
+}
+
+// checkCredential returns the error the client's transport refuses r with because of its credential
+func (c *DefaultClient) checkCredential(r *http.Request) error {
+	if c.credentialErr == nil || originOf(r.URL) != c.origin {
+		return nil
+	}
+	return c.credentialErr
 }
 
 // NewURL synthesizes a new URL for a given path depending on how the

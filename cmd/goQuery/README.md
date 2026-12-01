@@ -59,6 +59,8 @@ If the query server enforces scoped queries (an authorizer is configured), `goQu
 
 There is deliberately no flag carrying the token itself, so that it never shows up in the process list. Setting both a token file and a token is an error.
 
+The token is only sent over a protected connection: an `https://` address, a `unix:` socket or a loopback address (`localhost`, `127.0.0.0/8`, `::1`). A remote address without a scheme (`host:port`) defaults to `http://`, so `goQuery` refuses to send the token there. The token is never sent to a different origin: redirects leaving the configured scheme and host are refused.
+
 ### Stored queries
 
 Query arguments are JSON serializable and `goQuery` offers the ability to load them from disk and run a query based on the stored args.

@@ -228,3 +228,14 @@ func TestNewSSEFromConfig_Token_AuthenticatesScopedQueries(t *testing.T) {
 	_, err := runQuery(context.Background(), runner)
 	require.NoError(t, err, "the token takes precedence over the key")
 }
+
+func TestClients_BearerToken_RefusesCleartextToRemoteHost(t *testing.T) {
+	for name, newRunner := range runners {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			_, err := runQuery(context.Background(), newRunner("query.example.com:8146", client.WithBearerToken(validToken)))
+			require.ErrorIs(t, err, client.ErrCleartextCredential)
+			assert.Less(t, time.Since(start), time.Second, "a refused request must not be retried")
+		})
+	}
+}
