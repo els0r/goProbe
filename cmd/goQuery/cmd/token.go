@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,10 @@ import (
 
 // queryServerTokenEnv is the environment variable the query server token is read from
 const queryServerTokenEnv = "QUERY_SERVER_TOKEN"
+
+// maxTokenFileBytes bounds the size of the token file. It leaves ample room for large
+// tokens such as JWTs, while a file named by mistake isn't read into memory as a whole
+const maxTokenFileBytes = 64 << 10
 
 // queryServerToken returns the Bearer token presented to the query server, taken from exactly
 // one of the token file, the config file's token key and the environment. An empty token
@@ -49,7 +54,7 @@ func queryServerToken() (string, error) {
 		return "", nil
 	}
 
-	content, err := os.ReadFile(filepath.Clean(tokenFile))
+	content, err := readTokenFile(tokenFile)
 	if err != nil {
 		return "", fmt.Errorf("failed to read query server token: %w", err)
 	}
@@ -58,4 +63,24 @@ func queryServerToken() (string, error) {
 		return "", errors.New("query server token file " + tokenFile + " is empty")
 	}
 	return token, nil
+}
+
+// readTokenFile reads the token file, refusing files larger than maxTokenFileBytes
+func readTokenFile(path string) (content []byte, err error) {
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		err = errors.Join(err, f.Close())
+	}()
+
+	content, err = io.ReadAll(io.LimitReader(f, maxTokenFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > maxTokenFileBytes {
+		return nil, fmt.Errorf("%s exceeds %d bytes", path, maxTokenFileBytes)
+	}
+	return content, nil
 }

@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/els0r/goProbe/v4/cmd/goQuery/pkg/conf"
@@ -39,6 +40,16 @@ func TestQueryServerToken(t *testing.T) {
 			name:      "empty file",
 			tokenFile: func(t *testing.T) string { return writeFile(t, "token", " \n") },
 			expectErr: "is empty",
+		},
+		{
+			name:      "file at the size limit",
+			tokenFile: func(t *testing.T) string { return writeFile(t, "token", strings.Repeat("a", maxTokenFileBytes)) },
+			expected:  strings.Repeat("a", maxTokenFileBytes),
+		},
+		{
+			name:      "oversized file",
+			tokenFile: func(t *testing.T) string { return writeFile(t, "token", strings.Repeat("a", maxTokenFileBytes+1)) },
+			expectErr: "exceeds 65536 bytes",
 		},
 		{
 			name:      "missing file",

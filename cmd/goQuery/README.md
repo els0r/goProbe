@@ -53,7 +53,7 @@ If this mode is used, the attribute `hostname` will always be provided in the ou
 
 If the query server enforces scoped queries (an authorizer is configured), `goQuery` presents a Bearer token (`Authorization: Bearer <token>`) on both the regular and the streaming (`--query.streaming`) query. The token is taken from exactly one of:
 
-- the file named by `--query.server.token-file` (surrounding whitespace is trimmed),
+- the file named by `--query.server.token-file` (surrounding whitespace is trimmed; at most 64 KiB),
 - the `query.server.token` key of the configuration file,
 - the `QUERY_SERVER_TOKEN` environment variable.
 
