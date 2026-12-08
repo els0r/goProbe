@@ -235,6 +235,8 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v1
         with:
+          # tags with a semver pre-release suffix (v4.2.14-rc.1) are published as GitHub pre-releases
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             downloaded-artifacts/Debian/goprobe*.deb
             downloaded-artifacts/Debian/goprobe*.tar.gz
