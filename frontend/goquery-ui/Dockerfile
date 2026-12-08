@@ -3,9 +3,11 @@
 FROM node:22-alpine AS build
 RUN apk add make curl
 WORKDIR /app
-COPY package.json Makefile ./
+COPY package.json package-lock.json Makefile ./
+# Install from the committed lockfile: no tree resolution at build time, so a
+# transitive release cannot break the image (vite 8.2+ crashes npm 10's resolver).
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 RUN make types
-RUN --mount=type=cache,target=/home/nonroot/.npm npm install --no-audit --no-fund
 COPY . .
 RUN npx -y update-browserslist-db@latest && npm run build
 
