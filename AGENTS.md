@@ -206,6 +206,8 @@ Examples:
 - `fix(capture): handle interface removal during rotation`
 - `chore(deps): bump golang.org/x/net from 0.53.0 to 0.55.0`
 
+Dependabot (security updates only, see `.github/dependabot.yml`) titles its PRs `chore(deps): bump …`.
+
 ## Agent Completion Checklist
 1. For non-trivial changes, state a brief approach before implementation.
 2. Run `gofmt`/`goimports` on changed Go files.

@@ -1,0 +1,35 @@
+# Dependabot configuration.
+#
+# Version updates are disabled (open-pull-requests-limit: 0); only security
+# updates open PRs. The entries exist so those PRs carry a Conventional Commits
+# title (`chore(deps): bump …`) that passes pr-naming-rules.yml and lands in
+# the release notes. A schedule is mandatory even with version updates off.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories:
+      - /
+      - /plugins/contrib
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: chore(deps)
+
+  - package-ecosystem: npm
+    directories:
+      - /frontend/goquery-ui
+      - /presentations/2025/goprobe_bern_meetup
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: chore(deps)
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: chore(deps)
