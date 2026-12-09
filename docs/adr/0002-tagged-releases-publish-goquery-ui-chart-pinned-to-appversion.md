@@ -68,8 +68,8 @@ frontend image is pushed first), gated to final tags only
    a feature: the chart is already published, so no double publish occurs.
 
 The commit-back is a **direct push to `main`**, not a PR, so the PR-title rules
-in `pr-naming-rules.yml` never apply to it; the message uses the sanctioned
-`[trivial]` prefix anyway (it is a mechanical, generated bump).
+in `pr-naming-rules.yml` never apply to it; the message uses the
+`chore(chart): …` prefix (it is a mechanical, generated bump).
 
 Re-runs are made idempotent by guarding on the bump's intent rather than the
 chart's existence: if `appVersion` on `main` already equals the tag, the job is

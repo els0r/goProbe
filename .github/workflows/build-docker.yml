@@ -135,5 +135,5 @@ jobs:
             echo "Chart.yaml already at the target versions — nothing to commit."
             exit 0
           fi
-          git commit -m "[trivial] Release goquery-ui chart ${{ steps.ver.outputs.new_chart }} tracking frontend ${{ steps.ver.outputs.ver }}"
+          git commit -m "chore(chart): release goquery-ui ${{ steps.ver.outputs.new_chart }} tracking frontend ${{ steps.ver.outputs.ver }}"
           git push origin HEAD:main
