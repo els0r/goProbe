@@ -49,6 +49,13 @@ Alternatives weighed:
   breaking commits. Notes still mark them **BREAKING**.
 - Release candidates are `vX.Y.Z-rc.N`, N starting at 1 per version
   (`--rc`), published as GitHub pre-releases.
+- A release candidate fixes the version of its line: if an `-rc.N` tag exists
+  whose X.Y.Z is newer than the last final release, the highest such X.Y.Z is
+  the next version. `--rc` cuts its next rc and a plain run promotes it to the
+  final, so a major rc needs `--major` only once. If the commits since the last
+  final release bump beyond it, the script prints a notice and keeps the rc's
+  version; `--version` overrides. `--major` with a newer non-major rc line
+  starts a new major line.
 - `scripts/release-notes.sh <tag>` is the single notes generator, used by the
   local preview and by the `notes` job in `build-packages.yml`. Final notes
   span the previous final tag to the tag (rc tags ignored); rc notes span the
@@ -62,7 +69,9 @@ Alternatives weighed:
 - `main` never receives release commits from this flow; the goquery-ui chart
   bookkeeping commit (ADR 0002) stays and is skipped in the notes.
 - Notes depend on PR titles: a vague title produces a vague entry.
-- A major rc must be cut with `--major --rc`, and its final with `--major`
-  again; the script does not remember it.
+- A major line starts with `--major --rc` (or `--major`); its later rcs and
+  its final take the rc's version without `--major`.
+- A `feat` merged during a patch rc line ships in that patch release unless
+  the release is cut with `--version`.
 - Commits that match no type (bot bumps, merge commits) are left out of the
   notes.

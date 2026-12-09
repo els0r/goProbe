@@ -6,12 +6,16 @@
 #
 #   feat -> minor, everything else -> patch, --major -> major.
 #   Breaking (!) commits never bump major on their own.
+#   A release candidate newer than the last final release fixes the version:
+#   the final release and further rcs use its X.Y.Z (unless --major).
 set -euo pipefail
 
 usage() {
   cat >&2 <<USAGE
 usage: $0 [--rc] [--major] | [--version X.Y.Z[-rc.N]]
-  --rc               cut the next release candidate (vX.Y.Z-rc.N) of the next version
+  --rc               cut the next release candidate (vX.Y.Z-rc.N) of the next version,
+                     or of the newest release candidate's version if it is newer
+                     than the last final release
   --major            bump the major version (DB format changes that need a migration)
   --version VERSION  tag exactly vVERSION
 USAGE
@@ -92,6 +96,35 @@ next_rc() {
   echo "$final-rc.$n"
 }
 
+# Succeeds if version $1 is greater than version $2.
+version_gt() {
+  [[ "$1" != "$2" && "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" == "$1" ]]
+}
+
+# Prints vX.Y.Z of the highest release candidate (vX.Y.Z-rc.N) if it is newer
+# than the last final release $1.
+pending_rc_version() {
+  local last=$1 pending
+  pending=$(git tag -l 'v*-rc.*' |
+    awk '/^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$/ { sub(/-rc\..*/, ""); print }' |
+    sort -uV | tail -n 1)
+  [[ -n "$pending" ]] || return 0
+  if [[ "$last" == "<none>" ]] || version_gt "$pending" "$last"; then
+    echo "$pending"
+  fi
+}
+
+# Prints the version of the pending release candidate line $2, with a notice
+# if the commits since the last final release $1 bump beyond it.
+promote_rc() {
+  local last=$1 pending=$2 bumped
+  bumped=$(next_final "$last" 2>/dev/null) || bumped=""
+  if [[ -n "$bumped" ]] && version_gt "$bumped" "$pending"; then
+    echo "NOTICE: commits since $last bump to $bumped; continuing release candidate line $pending (use --version to override)." >&2
+  fi
+  echo "$pending"
+}
+
 check_preconditions
 
 last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' HEAD 2>/dev/null || echo "<none>")
@@ -101,7 +134,12 @@ if [[ -n "$version" ]]; then
     die "Invalid version '$version' (expected X.Y.Z or X.Y.Z-rc.N)."
   tag="v$version"
 else
-  tag=$(next_final "$last")
+  pending=$(pending_rc_version "$last")
+  if [[ -n "$pending" ]] && ! $major; then
+    tag=$(promote_rc "$last" "$pending")
+  else
+    tag=$(next_final "$last")
+  fi
   if $rc; then
     tag=$(next_rc "$tag")
   fi
