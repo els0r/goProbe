@@ -164,6 +164,15 @@ If `golangci-lint` is unavailable, at minimum run `go test` and `go vet` for tou
 - Use `require` for preconditions and `assert` for value checks
 - Keep tests deterministic unless explicitly e2e/integration by design
 
+## Writing: Outcomes, Not History
+Applies to docs, PR descriptions, commit messages and code comments.
+- State the current behaviour and what the reader must do.
+- No prior-state narration ("previously", "now", "instead of", "anyway") and no old-to-new mapping tables.
+- Migration steps only when the reader must perform them, written as actions.
+- No backwards-compatibility shims, notes or promises unless a named consumer depends on them.
+- Exceptions: ADRs record context and rejected alternatives; a fix's commit message names the defect it removes; a breaking change states what users must change.
+- Before publishing, delete every sentence about the past. If the reader lost nothing they need, it stays deleted.
+
 ## Dependency Policy
 - Do not add dependencies without stating why existing stdlib/current dependencies are insufficient.
 - Keep dependency changes minimal and task-scoped.
