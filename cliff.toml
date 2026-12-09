@@ -1,5 +1,5 @@
 # git-cliff configuration (https://git-cliff.org/docs/configuration).
-# Release notes for a tag: scripts/release-notes.sh <tag>. Releasing: AGENTS.md.
+# Release notes for a tag: scripts/release-notes.sh <tag>. Releasing: .claude/skills/release/SKILL.md.
 
 [changelog]
 body = """
@@ -27,7 +27,8 @@ sort_commits = "oldest"
 # Bracket prefixes cover the v4.2.13..HEAD notes of the first release cut from tags; remove after the next final release.
 commit_preprocessors = [
   { pattern = "^\\[feature\\] ", replace = "feat: " },
-  { pattern = "^\\[(bugfix|security)\\] ", replace = "fix: " },
+  { pattern = "^\\[bugfix\\] ", replace = "fix: " },
+  { pattern = "^\\[security\\] ", replace = "fix(security): " },
   { pattern = "^\\[doc\\] ", replace = "docs: " },
   { pattern = "^\\[trivial\\] Release goquery-ui chart ", replace = "chore(chart): release goquery-ui " },
   { pattern = "^\\[trivial\\] ", replace = "chore: " },

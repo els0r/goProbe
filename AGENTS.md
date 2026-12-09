@@ -199,22 +199,7 @@ Examples:
 Dependabot (security updates only, see `.github/dependabot.yml`) titles its PRs `chore(deps): bump …`.
 
 ## Releasing
-A release is an annotated tag pushed from `main`; nothing is committed. The tag push runs `.github/workflows/build-packages.yml`, which builds the packages and publishes the GitHub release with notes from `scripts/release-notes.sh` (git-cliff, `cliff.toml`). Tags with a `-rc.N` suffix publish as pre-releases. See ADR 0005.
-
-Requires [git-cliff](https://git-cliff.org/docs/installation) (CI uses 2.13.1) and a clean `main` equal to `origin/main`.
-- Final release: `scripts/release.sh`
-- Release candidate: `scripts/release.sh --rc` (tags `vX.Y.Z-rc.N`, N counts up per version)
-- Major release: `scripts/release.sh --major` (combine with `--rc` for a major rc)
-- Explicit version: `scripts/release.sh --version X.Y.Z[-rc.N]`
-- Preview notes only: `scripts/release-notes.sh vX.Y.Z[-rc.N]`
-
-The script prints the next version and the notes, then asks for confirmation (`echo y | scripts/release.sh` skips the prompt).
-
-Versioning (SemVer, from the PR titles since the last final tag):
-- `feat` → minor; `fix` and every other type → patch.
-- Major only with `--major`, reserved for goDB format changes that need a migration. Breaking (`!`) commits without `--major` release a minor bump; the script warns and lists them, and the notes mark them **BREAKING**.
-- rc promotion: if an `-rc.N` tag exists whose X.Y.Z is newer than the last final tag, the highest such X.Y.Z is the version: `--rc` cuts its next rc and a plain run releases it as the final, both without `--major`. If the commits since the last final tag bump beyond it, the script prints a notice and keeps the rc's version; use `--version` to override. `--major` with a newer non-major rc line starts a new major line. Old-style tags without the dot (`v4.2.14-rc0`) are ignored.
-- Final notes cover the previous final tag to the new tag; rc notes cover the previous tag of any kind to the new tag.
+A release is an annotated tag pushed from `main` by `scripts/release.sh`; nothing is committed. The tag push publishes the GitHub release with notes from `scripts/release-notes.sh` (git-cliff, `cliff.toml`). Procedure, flags and versioning rules: `.claude/skills/release/SKILL.md`. Background: ADR 0005.
 
 ## Agent Completion Checklist
 1. For non-trivial changes, state a brief approach before implementation.

@@ -31,7 +31,8 @@ Alternatives weighed:
    browsable file, but a release becomes two steps: commit the changelog to
    `main`, then push the tag. The two can split: in vtrainer, the v0.45.0
    changelog commit reached `main` with no tag, so no release and no images
-   were built. Rejected; the GitHub releases page is the changelog.
+   were built. Rejected; the notes are written into each GitHub release's
+   body, so the GitHub releases page is the changelog.
 3. **Automatic major bumps on `!` commits** (git-cliff's default). Rejected:
    it would ship a major for any breaking flag or API change and dilute the
    meaning of a major for goDB users.
@@ -59,8 +60,9 @@ Alternatives weighed:
 - `scripts/release-notes.sh <tag>` is the single notes generator, used by the
   local preview and by the `notes` job in `build-packages.yml`. Final notes
   span the previous final tag to the tag (rc tags ignored); rc notes span the
-  previous tag of any kind. The release job needs the notes and every build,
-  and fails on empty notes.
+  previous tag of any kind. The release job publishes them as the GitHub
+  release body (`body_path`), needs the notes and every build, and fails on
+  empty notes.
 
 ## Consequences
 
