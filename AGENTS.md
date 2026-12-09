@@ -198,6 +198,23 @@ Examples:
 
 Dependabot (security updates only, see `.github/dependabot.yml`) titles its PRs `chore(deps): bump …`.
 
+## Releasing
+A release is an annotated tag pushed from `main`; nothing is committed. The tag push runs `.github/workflows/build-packages.yml`, which builds the packages and publishes the GitHub release with notes from `scripts/release-notes.sh` (git-cliff, `cliff.toml`). Tags with a `-rc.N` suffix publish as pre-releases. See ADR 0005.
+
+Requires [git-cliff](https://git-cliff.org/docs/installation) (CI uses 2.13.1) and a clean `main` equal to `origin/main`.
+- Final release: `scripts/release.sh`
+- Release candidate: `scripts/release.sh --rc` (tags `vX.Y.Z-rc.N`, N counts up per version)
+- Major release: `scripts/release.sh --major` (combine with `--rc` for a major rc; pass `--major` again for the final)
+- Explicit version: `scripts/release.sh --version X.Y.Z[-rc.N]`
+- Preview notes only: `scripts/release-notes.sh vX.Y.Z[-rc.N]`
+
+The script prints the next version and the notes, then asks for confirmation (`echo y | scripts/release.sh` skips the prompt).
+
+Versioning (SemVer, from the PR titles since the last final tag):
+- `feat` → minor; `fix` and every other type → patch.
+- Major only with `--major`, reserved for goDB format changes that need a migration. Breaking (`!`) commits without `--major` release a minor bump; the script warns and lists them, and the notes mark them **BREAKING**.
+- Final notes cover the previous final tag to the new tag; rc notes cover the previous tag of any kind to the new tag.
+
 ## Agent Completion Checklist
 1. For non-trivial changes, state a brief approach before implementation.
 2. Run `gofmt`/`goimports` on changed Go files.

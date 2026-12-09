@@ -221,9 +221,42 @@ jobs:
               ./goprobe_${{ env.RELEASE_VERSION }}_openapi.yaml
               ./global-query_${{ env.RELEASE_VERSION }}_openapi.yaml
 
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # checkout can replace the pushed annotated tag with a lightweight one; the notes range needs all tags as pushed
+      - name: Fetch tags
+        run: git fetch --force --tags origin
+
+      - name: Install git-cliff
+        uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff@2.13.1
+
+      - name: Generate release notes
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > RELEASE_NOTES.md
+          if [ ! -s RELEASE_NOTES.md ]; then
+            echo "::error::Release notes for $GITHUB_REF_NAME are empty"
+            exit 1
+          fi
+          cat RELEASE_NOTES.md
+
+      - name: Store release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReleaseNotes
+          if-no-files-found: error
+          path: RELEASE_NOTES.md
+
   release:
     runs-on: ubuntu-latest
-    needs: [build-deb, build-rpm, build-apk, build-openapi-specs]
+    needs: [build-deb, build-rpm, build-apk, build-openapi-specs, notes]
     steps:
       - uses: actions/download-artifact@v4.1.7
         with:
@@ -233,8 +266,9 @@ jobs:
         run: find downloaded-artifacts
 
       - name: Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
+          body_path: downloaded-artifacts/ReleaseNotes/RELEASE_NOTES.md
           # tags with a semver pre-release suffix (v4.2.14-rc.1) are published as GitHub pre-releases
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
@@ -244,4 +278,3 @@ jobs:
             downloaded-artifacts/Fedora/goprobe*.tar.gz
             downloaded-artifacts/Alpine/goprobe*.tar.gz
             downloaded-artifacts/OpenAPI/*_openapi.yaml
-          generate_release_notes: true

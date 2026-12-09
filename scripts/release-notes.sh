@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Print the release notes for a tag (vX.Y.Z or vX.Y.Z-rc.N).
+#   final: commits since the previous final tag (rc tags ignored)
+#   rc:    commits since the previous tag of any kind
+# The tag may not exist yet: the range then ends at HEAD.
+# Exits non-zero if the notes would be empty.
+set -euo pipefail
+
+usage() {
+  echo "usage: $0 vX.Y.Z[-rc.N]" >&2
+  exit 2
+}
+
+[[ $# -eq 1 ]] || usage
+tag=$1
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || usage
+
+cd "$(git rev-parse --show-toplevel)"
+
+end=HEAD
+if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+  end=$tag
+fi
+
+describe_args=(--tags --abbrev=0 --match 'v[0-9]*')
+if [[ "$tag" != *-* ]]; then
+  describe_args+=(--exclude 'v*-*')
+fi
+
+# Search from the parent: a final and an rc can share the tagged commit.
+# Without a previous tag, the notes cover the whole history of HEAD.
+range=()
+if prev=$(git describe "${describe_args[@]}" "$end^" 2>/dev/null); then
+  range=("$prev..$end")
+fi
+
+notes=$(git cliff --strip all --tag "$tag" ${range[@]+"${range[@]}"})
+if [[ -z "${notes//[[:space:]]/}" ]]; then
+  echo "No release notes for $tag (range: ${range[*]:-all of HEAD})." >&2
+  exit 1
+fi
+printf '%s\n' "${notes#$'\n'}"
