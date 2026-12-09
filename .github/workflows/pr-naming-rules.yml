@@ -11,14 +11,17 @@ jobs:
       - uses: actions/github-script@v7
         with:
           script: |
-            const REGEX = new RegExp('^(\\[(feature|bugfix|doc|security|trivial)\\])+ [A-Z].+'); // Title must match this regex
-            const MIN_LENGTH = 32;                                                               // Min length of the title
-            const MAX_LENGTH = 256;                                                              // Max length of the title (-1 is no max)
+            // Conventional Commits v1.0.0: <type>[optional scope][!]: <description>
+            // Squash merges use the PR title as the commit subject, which git-cliff
+            // turns into release notes and the next version (see cliff.toml).
+            const REGEX = new RegExp('^(feat|fix|build|chore|ci|docs|style|refactor|perf|test|revert)(\\([a-z0-9._/-]+\\))?!?: \\S.*');
+            const MIN_LENGTH = 32;  // Min length of the title
+            const MAX_LENGTH = 256; // Max length of the title (-1 is no max)
             
             const { title } = context.payload.pull_request;
             if (!REGEX.test(title)) {
               core.setFailed(
-                `Pull Request title "${title}" failed to match regex - ${REGEX}`
+                `Pull Request title "${title}" is not a Conventional Commit (https://www.conventionalcommits.org/en/v1.0.0/) - ${REGEX}`
               );
               return;
             }
