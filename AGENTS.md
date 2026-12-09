@@ -184,10 +184,19 @@ If `golangci-lint` is unavailable, at minimum run `go test` and `go vet` for tou
 - Do not add boilerplate explanations for standard library behavior unless the task asks for explanation.
 
 ## PR Title Convention
+PR titles follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/): `<type>[optional scope][!]: <description>`.
 Validated by `.github/workflows/pr-naming-rules.yml`:
-- Regex: `^(\[(feature|bugfix|doc|security|trivial)\])+ [A-Z].+`
+- Regex: `^(feat|fix|build|chore|ci|docs|style|refactor|perf|test|revert)(\([a-z0-9._/-]+\))?!?: \S.*`
 - Minimum length: 32
-- Maximum length: 256
+- Maximum length: 512
+- Breaking changes: `!` after the type/scope (e.g. `feat(api)!: drop v3 query endpoint`)
+
+Examples:
+- `feat(query): group flows by network prefix per IP family`
+- `fix(capture): handle interface removal during rotation`
+- `chore(deps): bump golang.org/x/net from 0.53.0 to 0.55.0`
+
+Dependabot (security updates only, see `.github/dependabot.yml`) titles its PRs `chore(deps): bump …`.
 
 ## Agent Completion Checklist
 1. For non-trivial changes, state a brief approach before implementation.
