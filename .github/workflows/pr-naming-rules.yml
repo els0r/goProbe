@@ -16,7 +16,7 @@ jobs:
             // turns into release notes and the next version (see cliff.toml).
             const REGEX = new RegExp('^(feat|fix|build|chore|ci|docs|style|refactor|perf|test|revert)(\\([a-z0-9._/-]+\\))?!?: \\S.*');
             const MIN_LENGTH = 32;  // Min length of the title
-            const MAX_LENGTH = 256; // Max length of the title (-1 is no max)
+            const MAX_LENGTH = 512; // Max length of the title (-1 is no max)
             
             const { title } = context.payload.pull_request;
             if (!REGEX.test(title)) {

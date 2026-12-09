@@ -188,18 +188,8 @@ PR titles follow [Conventional Commits v1.0.0](https://www.conventionalcommits.o
 Validated by `.github/workflows/pr-naming-rules.yml`:
 - Regex: `^(feat|fix|build|chore|ci|docs|style|refactor|perf|test|revert)(\([a-z0-9._/-]+\))?!?: \S.*`
 - Minimum length: 32
-- Maximum length: 256
+- Maximum length: 512
 - Breaking changes: `!` after the type/scope (e.g. `feat(api)!: drop v3 query endpoint`)
-
-Mapping from the retired bracket prefixes:
-
-| Before | After |
-|---|---|
-| `[feature]` | `feat:` |
-| `[bugfix]` | `fix:` |
-| `[doc]` | `docs:` |
-| `[security]` | `fix(security):` (or `feat(security):` for new capabilities) |
-| `[trivial]` | `chore:`, or a more precise type (`ci:`, `build:`, `test:`, `refactor:`, `style:`) |
 
 Examples:
 - `feat(query): group flows by network prefix per IP family`
