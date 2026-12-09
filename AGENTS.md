@@ -169,6 +169,7 @@ Applies to docs, PR descriptions, commit messages and code comments.
 - State the current behaviour and what the reader must do.
 - No prior-state narration ("previously", "now", "instead of", "anyway") and no old-to-new mapping tables.
 - Migration steps only when the reader must perform them, written as actions.
+- Text that is only true until merge (verification runs, merge order, environment caveats) goes in PR comments, not in the PR description: squash merges make the description the commit message.
 - No backwards-compatibility shims, notes or promises unless a named consumer depends on them.
 - Exceptions: ADRs record context and rejected alternatives; a fix's commit message names the defect it removes; a breaking change states what users must change.
 - Before publishing, delete every sentence about the past. If the reader lost nothing they need, it stays deleted.
