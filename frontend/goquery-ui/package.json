@@ -31,7 +31,7 @@
     "typescript": "5.9.3",
     "vitest": "^4.1.8",
     "webpack": "5.107.2",
-    "webpack-cli": "7.0.3",
-    "webpack-dev-server": "5.2.6"
+    "webpack-cli": "7.3.3",
+    "webpack-dev-server": "6.2.1"
   }
 }
