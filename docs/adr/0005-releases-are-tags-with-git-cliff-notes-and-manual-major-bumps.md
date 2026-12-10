@@ -61,7 +61,9 @@ Alternatives weighed:
 - `scripts/release-notes.sh <tag>` is the single notes generator, used by the
   local preview and by the `notes` job in `build-packages.yml`. Final notes
   span the previous final tag to the tag (rc tags ignored); rc notes span the
-  previous tag of any kind. The release job publishes them as the GitHub
+  previous tag of any kind. A final `**Full Changelog**` line links the
+  GitHub compare view from that previous tag to the tag, covering the commits
+  the grouped notes skip. The release job publishes them as the GitHub
   release body (`body_path`), needs the notes and every build, and fails on
   empty notes.
 

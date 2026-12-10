@@ -3,8 +3,11 @@
 #   final: commits since the previous final tag (rc tags ignored)
 #   rc:    commits since the previous tag of any kind
 # The tag may not exist yet: the range then ends at HEAD.
+# With a previous tag, a final line links to the full diff since it.
 # Exits non-zero if the notes would be empty.
 set -euo pipefail
+
+repo_url=https://github.com/els0r/goProbe
 
 usage() {
   echo "usage: $0 vX.Y.Z[-rc.N]" >&2
@@ -43,3 +46,6 @@ if [[ -z "${notes//[[:space:]]/}" ]]; then
   exit 1
 fi
 printf '%s\n' "${notes#$'\n'}"
+if [[ -n "$prev" ]]; then
+  printf '\n**Full Changelog**: %s/compare/%s...%s\n' "$repo_url" "$prev" "$tag"
+fi

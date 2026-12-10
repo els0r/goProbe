@@ -108,9 +108,11 @@ expect_absent() {
 }
 
 new_repo base
+expect_notes "first release has no compare link" v1.0.0 "Release tooling" "Full Changelog"
 commit "fix(capture): handle rotation (#2)"
 expect_release "fix releases a patch" v1.0.1
 expect_notes "patch notes render scope and PR" v1.0.1 "- **capture**: Handle rotation (#2)"
+expect_notes "notes end with the compare link" v1.0.1 $'(#2)\n\n**Full Changelog**: https://github.com/els0r/goProbe/compare/v1.0.0...v1.0.1'
 commit "feat(query): add filter (#3)"
 expect_release "feat releases a minor" v1.1.0
 expect_refusal "nothing to release" "No releasable commits since v1.1.0."
@@ -122,9 +124,11 @@ expect_refusal "rc on the commit of the previous rc" "No release notes for v1.2.
 commit "fix(query): sort order (#5)"
 expect_release "second rc" v1.2.0-rc.2 --rc
 expect_notes "second rc notes span the previous rc" v1.2.0-rc.2 "(#5)" "(#4)"
+expect_notes "rc compare link starts at the previous rc" v1.2.0-rc.2 "https://github.com/els0r/goProbe/compare/v1.2.0-rc.1...v1.2.0-rc.2"
 expect_release "final on the commit of the last rc" v1.2.0
 expect_notes "final notes span the previous final" v1.2.0 "(#4)"
 expect_notes "final notes include later rcs" v1.2.0 "(#5)"
+expect_notes "final compare link starts at the previous final" v1.2.0 "https://github.com/els0r/goProbe/compare/v1.1.0...v1.2.0"
 expect_notes "rc notes ignore the final on the same commit" v1.2.0-rc.2 "(#5)" "(#4)"
 
 expect_refusal "existing tag" "Tag v1.2.0 already exists." --version 1.2.0
