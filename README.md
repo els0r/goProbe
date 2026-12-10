@@ -116,6 +116,20 @@ goProbe is currently set up to run on Linux based systems only (this might chang
 * Ubuntu >= 14.04 `[=> liblz4-1,libzstd1]`
 * Alpine >= 3.14 `[=> lz4-dev,zstd-dev]`
 
+## Releases
+
+A release is an annotated tag `vX.Y.Z`, or `vX.Y.Z-rc.N` for a pre-release, pushed from `main`. The tag push runs [build-packages.yml](.github/workflows/build-packages.yml), which builds the packages, generates the release notes with [git-cliff](https://git-cliff.org) and publishes the GitHub release. CI installs git-cliff itself, so a release needs no local git-cliff.
+
+* With git-cliff installed, `scripts/release.sh` (`--rc` for a release candidate) derives the next version from the commit titles, shows the notes and pushes the tag. `scripts/release-notes.sh vX.Y.Z` previews the notes only. Flags and versioning rules: [release skill](.claude/skills/release/SKILL.md).
+* Without git-cliff, choose the version and push the tag by hand:
+
+  ```bash
+  git tag -a vX.Y.Z -m vX.Y.Z
+  git push origin vX.Y.Z
+  ```
+
+  The `notes` job fails, and the GitHub release is not published, if the tag name is not `vX.Y.Z` or `vX.Y.Z-rc.N`, or if its notes are empty (no Conventional Commits since the previous tag). The same tag push also runs [build-docker.yml](.github/workflows/build-docker.yml), which pushes the Docker images regardless of the notes.
+
 ## Authors & Contributors
 
 * Lennart Elsen

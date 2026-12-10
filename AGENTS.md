@@ -208,6 +208,9 @@ Examples:
 
 Dependabot (security updates only, see `.github/dependabot.yml`) titles its PRs `chore(deps): bump …`.
 
+## Releasing
+A release is an annotated tag `vX.Y.Z[-rc.N]` pushed from `main`, by `scripts/release.sh` or by hand (README "Releases"); nothing is committed. The tag push publishes the GitHub release with notes from `scripts/release-notes.sh` (git-cliff, `cliff.toml`). Procedure, flags and versioning rules: `.claude/skills/release/SKILL.md`. Background: ADR 0005. Changes to the release scripts or `cliff.toml` must pass `scripts/test-release.sh`.
+
 ## Agent Completion Checklist
 1. For non-trivial changes, state a brief approach before implementation.
 2. Run `gofmt`/`goimports` on changed Go files.
