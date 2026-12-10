@@ -38,5 +38,9 @@ SemVer, from the PR titles since the last final tag:
 ## Notes range
 
 - Final notes: previous final tag to the new tag (rc tags ignored).
-- rc notes: previous tag of any kind to the new tag.
+- rc notes: previous tag of any kind to the new tag. An rc on the commit of the previous rc has empty notes.
 - Empty notes fail both the script and the CI `notes` job; nothing is published.
+
+## Changing the release tooling
+
+After changing `scripts/release*.sh` or `cliff.toml`, run `scripts/test-release.sh` (needs git-cliff). It replays the release scenarios in throwaway repos; the PR workflow runs it with shellcheck.

@@ -22,15 +22,18 @@ if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   end=$tag
 fi
 
-describe_args=(--tags --abbrev=0 --match 'v[0-9]*')
-if [[ "$tag" != *-* ]]; then
+# The previous tag may share the end commit: an older rc there yields empty
+# notes. The tag itself never counts, nor, for an rc, its own final release.
+describe_args=(--tags --abbrev=0 --match 'v[0-9]*' --exclude "$tag")
+if [[ "$tag" == *-* ]]; then
+  describe_args+=(--exclude "${tag%%-*}")
+else
   describe_args+=(--exclude 'v*-*')
 fi
 
-# Search from the parent: a final and an rc can share the tagged commit.
 # Without a previous tag, the notes cover the whole history of HEAD.
 range=()
-if prev=$(git describe "${describe_args[@]}" "$end^" 2>/dev/null); then
+if prev=$(git describe "${describe_args[@]}" "$end" 2>/dev/null); then
   range=("$prev..$end")
 fi
 

@@ -122,6 +122,24 @@ jobs:
           --check-version-increment \
           --validate-maintainers=false
 
+  test-release-scripts:
+    name: Test Release Scripts
+    runs-on: ubuntu-latest
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+
+    - name: Install git-cliff
+      uses: taiki-e/install-action@v2
+      with:
+        tool: git-cliff@2.13.1
+
+    - name: shellcheck
+      run: shellcheck scripts/release.sh scripts/release-notes.sh scripts/test-release.sh
+
+    - name: Release scenarios
+      run: scripts/test-release.sh
+
   build-frontend:
     # The frontend image is otherwise only built on release tags (build-docker.yml),
     # so a broken install or bundle would first surface when cutting a release.
