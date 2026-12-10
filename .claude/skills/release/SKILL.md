@@ -9,7 +9,7 @@ A release is an annotated tag pushed from `main`; nothing is committed. The tag 
 
 ## Preconditions
 
-- [git-cliff](https://git-cliff.org/docs/installation) installed (CI uses 2.13.1).
+- [git-cliff](https://git-cliff.org/docs/installation) installed (CI uses 2.13.1). Without it, push the tag by hand (`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`): CI generates the same notes, but the version and the empty-notes check are on you (README "Releases").
 - On `main`, clean working tree, `main` equal to `origin/main`. The script checks all of this and fetches tags.
 
 ## Commands
@@ -39,7 +39,7 @@ SemVer, from the PR titles since the last final tag:
 
 - Final notes: previous final tag to the new tag (rc tags ignored).
 - rc notes: previous tag of any kind to the new tag. An rc on the commit of the previous rc has empty notes.
-- Empty notes fail both the script and the CI `notes` job; nothing is published.
+- Empty notes fail both the script, which then pushes no tag, and the CI `notes` job, which blocks the GitHub release; `build-docker.yml` still pushes the images for a pushed tag.
 - The notes end with a `**Full Changelog**` compare link from that previous tag to the new tag; with no previous tag there is no link.
 
 ## Changing the release tooling

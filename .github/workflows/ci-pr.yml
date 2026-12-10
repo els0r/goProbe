@@ -126,8 +126,10 @@ jobs:
     name: Test Release Scripts
     runs-on: ubuntu-latest
     steps:
-    - name: Check out code
+    - name: Check out code with full history
       uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
 
     - name: Install git-cliff
       uses: taiki-e/install-action@v2
@@ -139,6 +141,14 @@ jobs:
 
     - name: Release scenarios
       run: scripts/test-release.sh
+
+    # Same command as the build-packages.yml notes job, on the repository's own history and tags
+    - name: Release notes for the latest final tag
+      run: |
+        tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*')
+        scripts/release-notes.sh "$tag" > RELEASE_NOTES.md
+        cat RELEASE_NOTES.md
+        { echo "## Release notes for $tag"; cat RELEASE_NOTES.md; } >> "$GITHUB_STEP_SUMMARY"
 
   build-frontend:
     # The frontend image is otherwise only built on release tags (build-docker.yml),
