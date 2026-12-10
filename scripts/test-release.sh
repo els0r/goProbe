@@ -172,6 +172,14 @@ expect_release "major final" v2.0.0
 expect_absent "no breaking warning on a major final" "WARNING"
 expect_notes "major notes span the previous final" v2.0.0 "(#2)"
 
+new_repo push-failure
+commit "fix(capture): handle rotation (#2)"
+printf '#!/bin/sh\ngrep -q " refs/tags/" && exit 1\nexit 0\n' >"$work/push-failure.git/hooks/pre-receive"
+chmod +x "$work/push-failure.git/hooks/pre-receive"
+expect_refusal "rejected tag push names the retry" "git push origin v1.0.1"
+expect_before "rejected tag push names the check and the delete" "git ls-remote --tags origin v1.0.1" "git tag -d v1.0.1"
+if git rev-parse -q --verify refs/tags/v1.0.1 >/dev/null; then pass "rejected tag push keeps the local tag"; else fail "rejected tag push keeps the local tag"; fi
+
 echo
 if [[ $failures -gt 0 ]]; then
   echo "$failures check(s) failed."

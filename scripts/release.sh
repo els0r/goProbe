@@ -168,5 +168,10 @@ read -r -p "Create and push tag $tag? [y/N] " reply || true
 [[ "$reply" =~ ^[Yy]$ ]] || die "Aborted."
 
 git tag -a "$tag" -m "$tag"
-git push origin "$tag"
+git push origin "$tag" || die "Pushing $tag failed; the tag exists locally. Check whether origin has it:
+  git ls-remote --tags origin $tag
+Then retry the push:
+  git push origin $tag
+or delete the local tag before rerunning $0:
+  git tag -d $tag"
 echo "Pushed $tag: build-packages.yml publishes the GitHub release."
