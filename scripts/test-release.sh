@@ -91,6 +91,22 @@ expect_notes() {
   fail "$name: $expected"
 }
 
+# expect_before NAME FIRST SECOND: the last run printed FIRST, and SECOND after it.
+expect_before() {
+  local name=$1 first=$2 second=$3 rest
+  rest=${out#*"$first"}
+  if [[ "$rest" != "$out" && "$rest" == *"$second"* ]]; then
+    pass "$name"
+  else
+    fail "$name: expected '$first' before '$second'"
+  fi
+}
+
+# expect_absent NAME TEXT: the last run did not print TEXT.
+expect_absent() {
+  if [[ "$out" != *"$2"* ]]; then pass "$1"; else fail "$1: unexpected '$2'"; fi
+}
+
 new_repo base
 commit "fix(capture): handle rotation (#2)"
 expect_release "fix releases a patch" v1.0.1
@@ -124,6 +140,37 @@ expect_refusal "other branch" "Refusing to release from branch 'feature'"
 git checkout -q main
 git commit -q --allow-empty -m "fix: unpushed (#7)"
 expect_refusal "unpushed commit" "Local main differs from origin/main."
+
+new_repo breaking
+commit "feat(goDB)!: new block format (#2)"
+expect_release "breaking without --major releases a minor" v1.1.0
+expect_before "breaking warning lists the commit" "WARNING: breaking commits since v1.0.0" "feat(goDB)!: new block format (#2)"
+expect_notes "breaking notes are marked" v1.1.0 "- **BREAKING** **goDB**: New block format (#2)"
+commit "feat(goDB)!: compact index (#3)"
+expect_release "breaking with --major releases a major" v2.0.0 --major
+expect_absent "no breaking warning with --major" "WARNING"
+
+new_repo promote
+commit "fix(capture): handle rotation (#2)"
+expect_release "patch rc" v1.0.1-rc.1 --rc
+commit "feat(goDB)!: new block format (#3)"
+expect_release "rc after a breaking commit keeps the rc line" v1.0.1-rc.2 --rc
+expect_before "rc warns about breaking commits before tagging" "WARNING: breaking commits since v1.0.0" "Next release:"
+expect_before "rc warning lists the commit" "WARNING" "feat(goDB)!: new block format (#3)"
+commit "feat(query): add filter (#4)"
+expect_release "final keeps the rc line" v1.0.1
+expect_before "final warns about breaking commits before tagging" "WARNING: breaking commits since v1.0.0" "Next release:"
+expect_before "final notices the higher bump" "NOTICE: commits since v1.0.0 bump to v1.1.0" "Next release:"
+
+new_repo major-rc
+commit "feat(goDB)!: new block format (#2)"
+expect_release "major rc" v2.0.0-rc.1 --major --rc
+commit "fix(goDB): migration (#3)"
+expect_release "major rc line continues without --major" v2.0.0-rc.2 --rc
+expect_absent "no breaking warning on a major rc line" "WARNING"
+expect_release "major final" v2.0.0
+expect_absent "no breaking warning on a major final" "WARNING"
+expect_notes "major notes span the previous final" v2.0.0 "(#2)"
 
 echo
 if [[ $failures -gt 0 ]]; then

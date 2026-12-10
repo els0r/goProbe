@@ -32,7 +32,7 @@ The script prints the next version and the notes, then asks for confirmation. Sh
 SemVer, from the PR titles since the last final tag:
 - `feat` → minor; `fix` and every other type → patch.
 - Major only with `--major`, reserved for goDB format changes that need a migration. Breaking (`!`) commits without `--major` release a minor bump; the script warns and lists them, and the notes mark them **BREAKING**. Do not add `--major` for a breaking flag, API or config change.
-- rc promotion: if an `-rc.N` tag exists whose X.Y.Z is newer than the last final tag, the highest such X.Y.Z is the version: `--rc` cuts its next rc and a plain run releases it as the final, both without `--major`. If the commits since the last final tag bump beyond it, the script prints a notice and keeps the rc's version; use `--version` to override. `--major` with a newer non-major rc line starts a new major line. Old-style tags without the dot (`v4.2.14-rc0`) are ignored.
+- rc promotion: if an `-rc.N` tag exists whose X.Y.Z is newer than the last final tag, the highest such X.Y.Z is the version: `--rc` cuts its next rc and a plain run releases it as the final, both without `--major`. If the commits since the last final tag bump beyond it, the script prints a notice and keeps the rc's version; use `--version` to override. Breaking commits on a non-major rc line still print the warning and list before the prompt. `--major` with a newer non-major rc line starts a new major line. Old-style tags without the dot (`v4.2.14-rc0`) are ignored.
 - `--version` skips the bump rule and the breaking warning; it still refuses existing tags and empty notes.
 
 ## Notes range

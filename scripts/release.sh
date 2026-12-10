@@ -115,9 +115,19 @@ pending_rc_version() {
 }
 
 # Prints the version of the pending release candidate line $2, with a notice
-# if the commits since the last final release $1 bump beyond it.
+# if the commits since the last final release $1 bump beyond it, and a warning
+# listing breaking commits unless the line is a new major version.
 promote_rc() {
-  local last=$1 pending=$2 bumped
+  local last=$1 pending=$2 bumped breaking
+  if [[ "${pending%%.*}" == "${last%%.*}" ]]; then
+    breaking=$(breaking_commits)
+    if [[ -n "$breaking" ]]; then
+      {
+        echo "WARNING: breaking commits since $last; continuing release candidate line $pending (pass --major for a major release):"
+        printf '%s\n' "$breaking"
+      } >&2
+    fi
+  fi
   bumped=$(next_final "$last" 2>/dev/null) || bumped=""
   if [[ -n "$bumped" ]] && version_gt "$bumped" "$pending"; then
     echo "NOTICE: commits since $last bump to $bumped; continuing release candidate line $pending (use --version to override)." >&2

@@ -55,8 +55,9 @@ Alternatives weighed:
   the next version. `--rc` cuts its next rc and a plain run promotes it to the
   final, so a major rc needs `--major` only once. If the commits since the last
   final release bump beyond it, the script prints a notice and keeps the rc's
-  version; `--version` overrides. `--major` with a newer non-major rc line
-  starts a new major line.
+  version; `--version` overrides. Breaking commits on a non-major rc line
+  still print the breaking warning before confirmation. `--major` with a newer
+  non-major rc line starts a new major line.
 - `scripts/release-notes.sh <tag>` is the single notes generator, used by the
   local preview and by the `notes` job in `build-packages.yml`. Final notes
   span the previous final tag to the tag (rc tags ignored); rc notes span the
