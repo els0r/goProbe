@@ -35,7 +35,7 @@ func setupAPI(t *testing.T, runner any) humatest.TestAPI {
 	_, api := humatest.New(t)
 
 	// middlewares are not relevant for validation
-	RegisterQueryAPI(api, "test", runner.(query.Runner), nil)
+	RegisterQueryAPI(api, "test", runner.(query.Runner), QueryMiddlewares{})
 	return api
 }
 
@@ -74,7 +74,7 @@ func TestValidateGET_Valid(t *testing.T) {
 func TestValidatePOST_Distributed_MissingHosts_Returns422(t *testing.T) {
 	// Use SSE-capable runner to register distributed validation (requires query_hosts)
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", sseRunner{}, nil)
+	RegisterQueryAPI(api, "test", sseRunner{}, QueryMiddlewares{})
 
 	body := query.Args{Query: "sip", Ifaces: "eth0", Format: "json"}
 	resp := api.Post(ValidationRoute, "Content-Type: application/json", body)
@@ -86,7 +86,7 @@ func TestValidatePOST_Distributed_MissingHosts_Returns422(t *testing.T) {
 
 func TestValidatePOST_Distributed_WithHosts_Valid(t *testing.T) {
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", sseRunner{}, nil)
+	RegisterQueryAPI(api, "test", sseRunner{}, QueryMiddlewares{})
 
 	body := query.Args{Query: "sip", Ifaces: "eth0", Format: "json", QueryHosts: "hostA"}
 	resp := api.Post(ValidationRoute, "Content-Type: application/json", body)
@@ -96,7 +96,7 @@ func TestValidatePOST_Distributed_WithHosts_Valid(t *testing.T) {
 
 func TestValidatePOST_Distributed_WithHosts_InvalidHostSyntax(t *testing.T) {
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", sseRunner{}, nil)
+	RegisterQueryAPI(api, "test", sseRunner{}, QueryMiddlewares{})
 
 	body := query.Args{Query: "sip", Ifaces: "eth0", Format: "json", QueryHosts: "\thostA1	"}
 	resp := api.Post(ValidationRoute, "Content-Type: application/json", body)
@@ -106,7 +106,7 @@ func TestValidatePOST_Distributed_WithHosts_InvalidHostSyntax(t *testing.T) {
 
 func TestValidateGET_Distributed_MissingHosts_Returns422(t *testing.T) {
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", sseRunner{}, nil)
+	RegisterQueryAPI(api, "test", sseRunner{}, QueryMiddlewares{})
 
 	resp := api.Get(ValidationRoute + "?query=sip&ifaces=eth0&format=json")
 

@@ -64,7 +64,7 @@ func (r *scopeRecordingRunner) RunStreaming(ctx context.Context, _ *query.Args, 
 func setupAuthorizedAPI(t *testing.T, authorizer authz.Authorizer, runner SSEQueryRunner) humatest.TestAPI {
 	t.Helper()
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", runner, huma.Middlewares{AuthorizationMiddleware(api, authorizer)})
+	RegisterQueryAPI(api, "test", runner, QueryMiddlewares{Auth: huma.Middlewares{AuthorizationMiddleware(api, authorizer)}})
 	return api
 }
 
@@ -156,7 +156,7 @@ func TestAuthorization_AuthorizedRequest_RunnerObservesScope(t *testing.T) {
 func TestAuthorization_NoAuthorizer_RunnerSeesNoScope(t *testing.T) {
 	runner := &scopeRecordingRunner{}
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", runner, nil)
+	RegisterQueryAPI(api, "test", runner, QueryMiddlewares{})
 
 	resp := api.Post(QueryRoute, distributedArgs())
 
@@ -165,20 +165,79 @@ func TestAuthorization_NoAuthorizer_RunnerSeesNoScope(t *testing.T) {
 	assert.Empty(t, runner.principals)
 }
 
-func TestAuthorization_ValidationRoute_IsNotAuthorized(t *testing.T) {
-	api := setupAuthorizedAPI(t, stubAuthorizer{err: authz.ErrUnauthenticated}, &scopeRecordingRunner{})
+func TestAuthorization_ValidationRoute_IsAuthorized(t *testing.T) {
+	tests := []struct {
+		name       string
+		authorizer stubAuthorizer
+		status     int
+	}{
+		{name: "rejected", authorizer: stubAuthorizer{err: authz.ErrUnauthenticated}, status: http.StatusUnauthorized},
+		{name: "no authorized hosts", authorizer: stubAuthorizer{err: authz.ErrNoAuthorizedHosts}, status: http.StatusForbidden},
+		{name: "authorized", authorizer: stubAuthorizer{scope: stubScope{principal: "alice"}}, status: http.StatusNoContent},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+" POST", func(t *testing.T) {
+			api := setupAuthorizedAPI(t, tt.authorizer, &scopeRecordingRunner{})
 
-	t.Run("POST", func(t *testing.T) {
-		resp := api.Post(ValidationRoute, distributedArgs())
+			resp := api.Post(ValidationRoute, distributedArgs())
 
-		require.Equal(t, http.StatusNoContent, resp.Code)
-	})
+			assert.Equal(t, tt.status, resp.Code)
+		})
+		t.Run(tt.name+" GET", func(t *testing.T) {
+			api := setupAuthorizedAPI(t, tt.authorizer, &scopeRecordingRunner{})
 
-	t.Run("GET", func(t *testing.T) {
-		resp := api.Get(ValidationRoute + "?query=sip&ifaces=eth0&format=json&query_hosts=hostA")
+			resp := api.Get(ValidationRoute + "?query=sip&ifaces=eth0&format=json&query_hosts=hostA")
 
-		require.Equal(t, http.StatusNoContent, resp.Code)
-	})
+			assert.Equal(t, tt.status, resp.Code)
+		})
+	}
+}
+
+// recordingMiddleware appends name to calls each time it runs
+func recordingMiddleware(name string, calls *[]string) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		*calls = append(*calls, name)
+		next(ctx)
+	}
+}
+
+// TestRegisterQueryAPI_MiddlewaresPerOperation pins that validation runs only the Auth
+// middlewares and that the run operations run Auth before Run
+func TestRegisterQueryAPI_MiddlewaresPerOperation(t *testing.T) {
+	tests := []struct {
+		name   string
+		runner query.Runner
+		method string
+		route  string
+		want   []string
+	}{
+		{name: "distributed validate POST", runner: &scopeRecordingRunner{}, method: http.MethodPost, route: ValidationRoute, want: []string{"auth"}},
+		{name: "distributed validate GET", runner: &scopeRecordingRunner{}, method: http.MethodGet, route: ValidationRoute + "?query=sip&ifaces=eth0&format=json&query_hosts=hostA", want: []string{"auth"}},
+		{name: "distributed run", runner: &scopeRecordingRunner{}, method: http.MethodPost, route: QueryRoute, want: []string{"auth", "run"}},
+		{name: "distributed run SSE", runner: &scopeRecordingRunner{}, method: http.MethodPost, route: SSEQueryRoute, want: []string{"auth", "run"}},
+		{name: "sensor validate POST", runner: plainRunner{}, method: http.MethodPost, route: ValidationRoute, want: []string{"auth"}},
+		{name: "sensor validate GET", runner: plainRunner{}, method: http.MethodGet, route: ValidationRoute + "?query=sip&ifaces=eth0&format=json", want: []string{"auth"}},
+		{name: "sensor run", runner: plainRunner{}, method: http.MethodPost, route: QueryRoute, want: []string{"auth", "run"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls []string
+			_, api := humatest.New(t)
+			RegisterQueryAPI(api, "test", tt.runner, QueryMiddlewares{
+				Auth: huma.Middlewares{recordingMiddleware("auth", &calls)},
+				Run:  huma.Middlewares{recordingMiddleware("run", &calls)},
+			})
+
+			var args []any
+			if tt.method == http.MethodPost {
+				args = append(args, distributedArgs())
+			}
+			resp := api.Do(tt.method, tt.route, args...)
+
+			require.Less(t, resp.Code, http.StatusBadRequest, "body: %s", resp.Body.String())
+			assert.Equal(t, tt.want, calls)
+		})
+	}
 }
 
 // plainRunner runs queries without streaming, like a sensor does
@@ -188,16 +247,29 @@ func (plainRunner) Run(context.Context, *query.Args) (*results.Result, error) {
 	return results.New(), nil
 }
 
-// TestAuthorization_SensorQueryRoute_DeclaresNoAuthorizationStatuses pins that only the
-// distributed query routes are scoped: the sensor route declares none of the statuses
-func TestAuthorization_SensorQueryRoute_DeclaresNoAuthorizationStatuses(t *testing.T) {
+// TestAuthorization_SensorQueryRoutes_DeclareNoAuthorizationStatuses pins that only the
+// distributed query routes are scoped: the sensor's query and validation operations declare
+// none of the statuses
+func TestAuthorization_SensorQueryRoutes_DeclareNoAuthorizationStatuses(t *testing.T) {
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", plainRunner{}, nil)
+	RegisterQueryAPI(api, "test", plainRunner{}, QueryMiddlewares{})
 
-	op := api.OpenAPI().Paths[QueryRoute].Post
-	require.NotNil(t, op)
-	assert.Equal(t, "query-post-run", op.OperationID)
-	for _, status := range []string{"401", "403", "503"} {
-		assert.NotContains(t, op.Responses, status)
+	paths := api.OpenAPI().Paths
+	tests := []struct {
+		id string
+		op *huma.Operation
+	}{
+		{id: "query-post-run", op: paths[QueryRoute].Post},
+		{id: "query-post-validate", op: paths[ValidationRoute].Post},
+		{id: "query-get-validate", op: paths[ValidationRoute].Get},
+	}
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			require.NotNil(t, tt.op)
+			assert.Equal(t, tt.id, tt.op.OperationID)
+			for _, status := range []string{"401", "403", "503"} {
+				assert.NotContains(t, tt.op.Responses, status)
+			}
+		})
 	}
 }

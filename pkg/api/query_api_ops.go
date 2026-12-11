@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/sse"
@@ -12,9 +13,9 @@ import (
 var queryTags = []string{"Query"}
 
 // authorizationErrors returns the statuses the authorization middleware answers with on the
-// routes that dispatch queries (see AuthorizationMiddleware). Declared on those routes so
-// that generated clients handle them. A fresh slice per call: huma appends to it on
-// registration
+// query operations of a distributed API (see AuthorizationMiddleware). Declared on those
+// operations so that generated clients handle them. A fresh slice per call: huma appends to it
+// on registration
 func authorizationErrors() []int {
 	return []int{
 		http.StatusUnauthorized,
@@ -23,11 +24,27 @@ func authorizationErrors() []int {
 	}
 }
 
-// authorizationDescription is appended to the description of the routes that dispatch queries
-const authorizationDescription = "When an authorizer is configured, the request is answered with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before any query runs."
+// authorizationDescription is appended to the description of the query operations of a
+// distributed API
+const authorizationDescription = "When an authorizer is configured, the request is answered with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before the query is validated or run."
+
+const validationDescription = "Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them"
+
+// QueryMiddlewares are the operation middlewares of the query API
+type QueryMiddlewares struct {
+	// Auth runs on every query operation, validation included
+	Auth huma.Middlewares
+	// Run runs after Auth on the operations that run a query
+	Run huma.Middlewares
+}
+
+// run returns the middlewares of the operations that run a query
+func (m QueryMiddlewares) run() huma.Middlewares {
+	return slices.Concat(m.Auth, m.Run)
+}
 
 // RegisterQueryAPI registers all query related endpoints
-func RegisterQueryAPI(a huma.API, caller string, querier query.Runner, middlewares huma.Middlewares) {
+func RegisterQueryAPI(a huma.API, caller string, querier query.Runner, middlewares QueryMiddlewares) {
 	// register routes specific to distributed querying
 	dqr, ok := querier.(SSEQueryRunner)
 	if ok {
@@ -42,7 +59,8 @@ func RegisterQueryAPI(a huma.API, caller string, querier query.Runner, middlewar
 			Method:      http.MethodPost,
 			Path:        ValidationRoute,
 			Summary:     "Validate query parameters",
-			Description: "Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them",
+			Description: validationDescription,
+			Middlewares: middlewares.Auth,
 			Tags:        queryTags,
 		},
 		getBodyValidationHandler(),
@@ -53,7 +71,8 @@ func RegisterQueryAPI(a huma.API, caller string, querier query.Runner, middlewar
 			Method:      http.MethodGet,
 			Summary:     "Validate query parameters",
 			Path:        ValidationRoute,
-			Description: "Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them",
+			Description: validationDescription,
+			Middlewares: middlewares.Auth,
 			Tags:        queryTags,
 		},
 		getParamsValidationHandler(),
@@ -67,14 +86,14 @@ func RegisterQueryAPI(a huma.API, caller string, querier query.Runner, middlewar
 			Path:        QueryRoute,
 			Summary:     "Run query",
 			Description: "Runs a query based on the parameters provided in the body",
-			Middlewares: middlewares,
+			Middlewares: middlewares.run(),
 			Tags:        queryTags,
 		},
 		getBodyQueryRunnerHandler(caller, querier),
 	)
 }
 
-func registerDistributedQueryAPI(a huma.API, caller string, qr SSEQueryRunner, middlewares huma.Middlewares) {
+func registerDistributedQueryAPI(a huma.API, caller string, qr SSEQueryRunner, middlewares QueryMiddlewares) {
 	distributedValidation := func(args *query.Args) error {
 		if args.QueryHosts == "" {
 			return &huma.ErrorModel{
@@ -99,7 +118,9 @@ func registerDistributedQueryAPI(a huma.API, caller string, qr SSEQueryRunner, m
 			Method:      http.MethodPost,
 			Path:        ValidationRoute,
 			Summary:     "Validate query parameters",
-			Description: "Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them",
+			Description: validationDescription + ". " + authorizationDescription,
+			Middlewares: middlewares.Auth,
+			Errors:      authorizationErrors(),
 			Tags:        queryTags,
 		},
 		getBodyValidationHandler(distributedValidation),
@@ -110,7 +131,9 @@ func registerDistributedQueryAPI(a huma.API, caller string, qr SSEQueryRunner, m
 			Method:      http.MethodGet,
 			Summary:     "Validate query parameters",
 			Path:        ValidationRoute,
-			Description: "Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them",
+			Description: validationDescription + ". " + authorizationDescription,
+			Middlewares: middlewares.Auth,
+			Errors:      authorizationErrors(),
 			Tags:        queryTags,
 		},
 		getParamsValidationHandler(distributedValidation),
@@ -124,7 +147,7 @@ func registerDistributedQueryAPI(a huma.API, caller string, qr SSEQueryRunner, m
 			Path:        QueryRoute,
 			Summary:     "Run query",
 			Description: "Runs a query based on the parameters provided in the body. " + authorizationDescription,
-			Middlewares: middlewares,
+			Middlewares: middlewares.run(),
 			Errors:      authorizationErrors(),
 			Tags:        queryTags,
 		},
@@ -143,7 +166,7 @@ Pushes back partial results via SSE. Partial results will be truncated to the fi
 The final result will honor the limit parameter passed in the query args.
 
 ` + authorizationDescription,
-			Middlewares: middlewares,
+			Middlewares: middlewares.run(),
 			Errors:      authorizationErrors(),
 			Tags:        queryTags,
 		},

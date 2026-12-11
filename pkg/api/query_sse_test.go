@@ -94,7 +94,7 @@ func TestStreamingQuery_RunnerErrorStatus_PreservedInQueryErrorEvent(t *testing.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, api := humatest.New(t)
-			RegisterQueryAPI(api, "test", failingRunner{err: tt.err}, nil)
+			RegisterQueryAPI(api, "test", failingRunner{err: tt.err}, QueryMiddlewares{})
 
 			resp := api.Post(SSEQueryRoute, distributedArgs())
 			require.Equal(t, http.StatusOK, resp.Code)
