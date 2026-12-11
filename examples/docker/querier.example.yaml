@@ -1,4 +1,6 @@
 localhost:
   addr: 127.0.0.1:3005
+  # the key from the sensor's API_KEYS in docker-compose.yaml
+  key: 48fd01fa8f8b12a31fdc614c27c6c273459fe7755a141e9e8deed9f65123f97d
   timeout: 60s
   log: true

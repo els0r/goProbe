@@ -397,3 +397,64 @@ interfaces:
 	assert.Contains(t, reloaded.Interfaces, "eth40.1")
 	assert.NotContains(t, reloaded.Interfaces, "eth40")
 }
+
+func TestLoadConfigKeysFile(t *testing.T) {
+	const (
+		fileKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		envKey  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		cfgKey  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	)
+
+	tempDir := t.TempDir()
+	keysFile := filepath.Join(tempDir, "api-keys")
+	require.NoError(t, os.WriteFile(keysFile, []byte("# from the config file\n"+fileKey+"\n"), 0o400))
+	envKeysFile := filepath.Join(tempDir, "api-keys-env")
+	require.NoError(t, os.WriteFile(envKeysFile, []byte(envKey+"\n"), 0o400))
+
+	tests := []struct {
+		name     string
+		keysFile string // api.keys_file in the config file
+		env      string // API_KEYS_FILE
+		flag     string // --api.keys_file
+		expected []string
+		err      bool
+	}{
+		{name: "keys_file merged with keys", keysFile: keysFile, expected: []string{cfgKey, fileKey}},
+		{name: "env overrides keys_file", keysFile: keysFile, env: envKeysFile, expected: []string{cfgKey, envKey}},
+		{name: "env without keys_file", env: envKeysFile, expected: []string{cfgKey, envKey}},
+		{name: "flag without keys_file", flag: envKeysFile, expected: []string{cfgKey, envKey}},
+		{name: "missing keys_file", keysFile: filepath.Join(tempDir, "missing"), err: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+
+			configPath := filepath.Join(t.TempDir(), "goprobe.yaml")
+			configContent := "db:\n  path: /tmp/db\napi:\n  addr: localhost:8145\n  keys:\n    - " + cfgKey + "\n"
+			if tt.keysFile != "" {
+				configContent += "  keys_file: " + tt.keysFile + "\n"
+			}
+			require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0o600))
+			if tt.env != "" {
+				t.Setenv("API_KEYS_FILE", tt.env)
+			}
+
+			rootCmd, err := newRootCmd(func(_ context.Context, _ *gpconf.Config) error { return nil })
+			require.NoError(t, err)
+			args := []string{"--config=" + configPath}
+			if tt.flag != "" {
+				args = append(args, "--"+flagAPIKeysFile+"="+tt.flag)
+			}
+			require.NoError(t, rootCmd.ParseFlags(args))
+			viper.Set(conf.ConfigFile, configPath)
+
+			cfg, err := loadConfig()
+			if tt.err {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, cfg.API.Keys)
+		})
+	}
+}

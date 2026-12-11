@@ -31,6 +31,10 @@ func NewFromReader(r io.Reader) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	err = cfg.LoadKeyFile()
+	if err != nil {
+		return nil, err
+	}
 	return NewFromConfig(cfg), nil
 }
 
