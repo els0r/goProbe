@@ -1,6 +1,8 @@
 # ---- build ----
 
-FROM node:22-alpine AS build
+# The bundle is platform-independent static files: build it once on the native
+# build platform. Node under QEMU emulation crashes (SIGILL on arm64) and hangs npm.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 RUN apk add make curl
 WORKDIR /app
 COPY package.json package-lock.json Makefile ./
