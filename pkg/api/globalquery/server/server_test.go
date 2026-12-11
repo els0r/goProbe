@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,15 +60,21 @@ func operationByID(t *testing.T, oapi *huma.OpenAPI, id string) *huma.Operation 
 }
 
 // TestGenerateOpenAPISpec_QueryRoutesDeclareAuthorizationStatuses pins that generated clients
-// learn about the statuses the authorizer may answer with on every query operation
+// learn about the statuses the authorizer may answer with on every query operation, each
+// declared as huma declares an operation's errors
 func TestGenerateOpenAPISpec_QueryRoutesDeclareAuthorizationStatuses(t *testing.T) {
 	oapi := New("localhost:8146", nil, nil).API().OpenAPI()
 
 	for _, id := range []string{"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate"} {
 		t.Run(id, func(t *testing.T) {
 			op := operationByID(t, oapi, id)
-			for _, status := range []string{"401", "403", "503"} {
-				assert.Contains(t, op.Responses, status)
+			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
+				resp, ok := op.Responses[strconv.Itoa(status)]
+				require.True(t, ok, "status %d not declared", status)
+				assert.Equal(t, http.StatusText(status), resp.Description)
+				require.Len(t, resp.Content, 1)
+				require.Contains(t, resp.Content, "application/problem+json")
+				assert.Equal(t, spectest.ErrorModelRef, resp.Content["application/problem+json"].Schema.Ref)
 			}
 		})
 	}
