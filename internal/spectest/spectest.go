@@ -13,6 +13,9 @@ import (
 // OpenOperationIDs are the operations that declare `security: []` and need no credential
 var OpenOperationIDs = []string{"get-health", "get-info", "get-ready"}
 
+// ErrorModelRef is the reference to the schema of huma's error responses
+const ErrorModelRef = "#/components/schemas/ErrorModel"
+
 // Operations returns every operation of the spec by its operation ID
 func Operations(t testing.TB, oapi *huma.OpenAPI) map[string]*huma.Operation {
 	t.Helper()
@@ -32,8 +35,9 @@ func Operations(t testing.TB, oapi *huma.OpenAPI) map[string]*huma.Operation {
 }
 
 // AssertSecurity asserts that the spec declares the Bearer scheme and requires it at document
-// level, that exactly the OpenOperationIDs declare `security: []`, and that every other
-// operation inherits the document's requirement
+// level, that exactly the OpenOperationIDs declare `security: []` and list no 401 response,
+// and that every other operation inherits the document's requirement and lists a 401 problem
+// response
 func AssertSecurity(t testing.TB, oapi *huma.OpenAPI) {
 	t.Helper()
 
@@ -47,10 +51,24 @@ func AssertSecurity(t testing.TB, oapi *huma.OpenAPI) {
 	var open []string
 	for id, op := range Operations(t, oapi) {
 		if op.Security == nil {
+			AssertUnauthorized(t, op)
 			continue
 		}
 		assert.Empty(t, op.Security, "operation %s declares a security requirement of its own", id)
+		assert.NotContains(t, op.Responses, "401", "open operation %s lists a 401 response", id)
 		open = append(open, id)
 	}
 	assert.ElementsMatch(t, OpenOperationIDs, open)
+}
+
+// AssertUnauthorized asserts that op lists a 401 response whose problem+json content references
+// the ErrorModel schema
+func AssertUnauthorized(t testing.TB, op *huma.Operation) {
+	t.Helper()
+
+	resp, ok := op.Responses["401"]
+	require.True(t, ok, "secured operation %s lists no 401 response", op.OperationID)
+	require.Contains(t, resp.Content, "application/problem+json", "operation %s", op.OperationID)
+	require.NotNil(t, resp.Content["application/problem+json"].Schema, "operation %s", op.OperationID)
+	assert.Equal(t, ErrorModelRef, resp.Content["application/problem+json"].Schema.Ref, "operation %s", op.OperationID)
 }
