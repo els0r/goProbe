@@ -102,6 +102,7 @@ const (
 	flagAPIProfiling                   = apiKey + ".profiling"
 	flagAPITimeout                     = apiKey + ".request_timeout"
 	flagAPIKeys                        = apiKey + ".keys"
+	flagAPIKeysFile                    = apiKey + ".keys_file"
 	flagAPIQueryRateLimitMaxReq        = apiKey + ".query_rate_limit.max_req_per_sec"
 	flagAPIQueryRateLimitMaxBurst      = apiKey + ".query_rate_limit.max_burst"
 	flagAPIQueryRateLimitMaxConcurrent = apiKey + ".query_rate_limit.max_concurrent"
@@ -144,7 +145,8 @@ func registerFlags(cmd *cobra.Command, cfg *gpconf.Config) error {
 	pflags.BoolVar(&cfg.API.DisableIfaceMetrics, flagAPIDisableIfaceMetrics, false, "disable per-interface metrics")
 	pflags.BoolVar(&cfg.API.Profiling, flagAPIProfiling, false, "enable API profiling")
 	pflags.IntVar(&cfg.API.Timeout, flagAPITimeout, 0, "API request timeout in seconds")
-	pflags.StringSliceVar(&cfg.API.Keys, flagAPIKeys, nil, "API authentication keys (accepted, not yet enforced)")
+	pflags.StringSliceVar(&cfg.API.Keys, flagAPIKeys, nil, "API keys; every request except health and readiness must present one as 'Authorization: digest <key>'")
+	pflags.StringVar(&cfg.API.KeysFile, flagAPIKeysFile, "", "file with one API key per line (# comments and blank lines skipped), merged with "+flagAPIKeys)
 	pflags.Float64(flagAPIQueryRateLimitMaxReq, 0, "maximum query requests per second")
 	pflags.IntVar(&cfg.API.QueryRateLimit.MaxBurst, flagAPIQueryRateLimitMaxBurst, 0, "maximum query burst size")
 	pflags.IntVar(&cfg.API.QueryRateLimit.MaxConcurrent, flagAPIQueryRateLimitMaxConcurrent, 0, "maximum concurrent queries")
@@ -230,6 +232,10 @@ func loadConfig() (*gpconf.Config, error) {
 	// API QueryRateLimit: float64 to rate.Limit
 	if viper.IsSet(flagAPIQueryRateLimitMaxReq) {
 		cfg.API.QueryRateLimit.MaxReqPerSecond = rate.Limit(viper.GetFloat64(flagAPIQueryRateLimitMaxReq))
+	}
+
+	if err := cfg.API.LoadKeysFile(); err != nil {
+		return nil, fmt.Errorf("failed to load API keys: %w", err)
 	}
 
 	return cfg, nil
@@ -382,9 +388,12 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 			// enable global query rate limit if provided
 			server.WithQueryRateLimit(config.API.QueryRateLimit.MaxReqPerSecond, config.API.QueryRateLimit.MaxBurst, config.API.QueryRateLimit.MaxConcurrent),
 		}
-		// if len(config.API.Keys) > 0 {
-		// 	apiOptions = append(apiOptions, api.WithKeys(config.API.Keys))
-		// }
+		if len(config.API.Keys) > 0 {
+			apiOptions = append(apiOptions, server.WithKeys(config.API.Keys...))
+			logger.Info("API requires a key", "keys", len(config.API.Keys))
+		} else {
+			logger.Warn("API is open: no API keys configured", "hint", "set "+flagAPIKeysFile+" or "+flagAPIKeys)
+		}
 
 		apiServer = gpserver.New(config.API.Addr, config.DB.Path, captureManager, configMonitor, apiOptions...)
 

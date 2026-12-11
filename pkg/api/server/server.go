@@ -38,8 +38,8 @@ type Option func(*DefaultServer)
 // DefaultServer is the default API server, allowing middlewares and settings to be
 // re-used across binaries serving an API
 type DefaultServer struct {
-	// api handling
-	// TODO: authorize API access
+	// keys are the API keys a request must present (`Authorization: digest <key>`). Without
+	// keys, the API is open
 	keys []string
 
 	debug bool
@@ -131,6 +131,14 @@ func WithAuthorizer(authorizer authz.Authorizer) Option {
 	}
 }
 
+// WithKeys requires every request, except for the health and readiness routes, to present one
+// of keys as `Authorization: digest <key>`. Without keys, the API is open
+func WithKeys(keys ...string) Option {
+	return func(server *DefaultServer) {
+		server.keys = keys
+	}
+}
+
 // WithNoRecursionDetection disables the query recursion detection
 func WithNoRecursionDetection() Option {
 	return func(server *DefaultServer) {
@@ -190,6 +198,12 @@ func NewDefault(serviceName, addr string, opts ...Option) *DefaultServer {
 
 	router.Use(gin.Recovery())
 	router.Use(s.buildCORSMiddleware())
+
+	// the key check precedes every route, the info route included. Health and readiness
+	// stay open for probes
+	if len(s.keys) > 0 {
+		router.Use(api.APIKeyMiddleware(s.keys, api.HealthRoute, api.ReadyRoute))
+	}
 
 	// make sure that unix sockets are handled if they are provided
 	s.unixSocketFile = api.ExtractUnixSocket(addr)

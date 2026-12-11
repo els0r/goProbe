@@ -30,6 +30,20 @@ The query server is set up in a way that different query runners can be used to 
 
 Each distributed query runner will rely on specific configuration. In the case of the API client querier, the `global-query` server needs knowledge on how to reach a given host that was specified in the hosts list.
 
+The file maps each host ID to the client configuration of its sensor:
+
+| Key | Meaning |
+|-|-|
+| `addr` | Sensor API address (`host:port`, `http(s)://host:port` or `unix:/path`) |
+| `scheme` | `http` or `https`, if `addr` carries none |
+| `key` | API key, sent as `Authorization: digest <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)) |
+| `key_file` | File holding the API key; surrounding whitespace is trimmed. Mutually exclusive with `key` |
+| `token` | Bearer token, sent as `Authorization: Bearer <token>` instead of the key. Sent only over https, a unix socket or to a loopback address |
+| `timeout` | Request timeout |
+| `log` | Log every request |
+
+A `key_file` that is missing, unreadable or empty, or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
+
 An example configuration for the API Client Querier is available under [global-query-api-client-querier-example-config.yaml](../../examples/config/global-query-api-client-querier-example-config.yaml).
 
 ### Custom Query Runners
