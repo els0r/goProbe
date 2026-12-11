@@ -54,7 +54,7 @@ func TestDefaultClient_CrossOriginRedirect_SendsNoCredential(t *testing.T) {
 		opt  Option
 	}{
 		{"bearer token", WithBearerToken("s3cr3t")},
-		{"digest key", WithAPIKey("legacy")},
+		{"API key", WithAPIKey("legacy")},
 		{"custom transport", WithTransport(headerTransport{})},
 	}
 	for _, tt := range tests {
@@ -116,7 +116,7 @@ func TestDefaultClient_BearerToken_RequiresProtectedConnection(t *testing.T) {
 		{name: "loopback IPv4", addr: "http://127.0.0.1:8146", opt: WithBearerToken("s3cr3t")},
 		{name: "loopback IPv6", addr: "http://[::1]:8146", opt: WithBearerToken("s3cr3t")},
 		{name: "localhost", addr: "localhost:8146", opt: WithBearerToken("s3cr3t")},
-		{name: "legacy digest key over remote http", addr: "http://query.example.com:8146", opt: WithAPIKey("legacy")},
+		{name: "API key over remote http", addr: "http://query.example.com:8146", opt: WithAPIKey("legacy")},
 		{name: "no credential over remote http", addr: "http://query.example.com:8146", opt: WithName("test")},
 	}
 	for _, tt := range tests {

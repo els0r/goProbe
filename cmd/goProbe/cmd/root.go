@@ -145,7 +145,7 @@ func registerFlags(cmd *cobra.Command, cfg *gpconf.Config) error {
 	pflags.BoolVar(&cfg.API.DisableIfaceMetrics, flagAPIDisableIfaceMetrics, false, "disable per-interface metrics")
 	pflags.BoolVar(&cfg.API.Profiling, flagAPIProfiling, false, "enable API profiling")
 	pflags.IntVar(&cfg.API.Timeout, flagAPITimeout, 0, "API request timeout in seconds")
-	pflags.StringSliceVar(&cfg.API.Keys, flagAPIKeys, nil, "API keys; every request except health and readiness must present one as 'Authorization: digest <key>'")
+	pflags.StringSliceVar(&cfg.API.Keys, flagAPIKeys, nil, "API keys; once set, every API operation except health, readiness and info requires one as 'Authorization: Bearer <key>'. Without keys the API is open")
 	pflags.StringVar(&cfg.API.KeysFile, flagAPIKeysFile, "", "file with one API key per line (# comments and blank lines skipped), merged with "+flagAPIKeys)
 	pflags.Float64(flagAPIQueryRateLimitMaxReq, 0, "maximum query requests per second")
 	pflags.IntVar(&cfg.API.QueryRateLimit.MaxBurst, flagAPIQueryRateLimitMaxBurst, 0, "maximum query burst size")

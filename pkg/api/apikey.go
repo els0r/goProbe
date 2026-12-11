@@ -8,51 +8,63 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/els0r/telemetry/logging"
-	"github.com/gin-gonic/gin"
 )
 
-// APIKeyScheme is the authorization scheme an API key is presented with:
-// `Authorization: digest <key>`
-const APIKeyScheme = "digest"
+const (
+	// BearerScheme is the authorization scheme an API key is presented with:
+	// `Authorization: Bearer <key>`
+	BearerScheme = "Bearer"
 
-// APIKeyMiddleware answers 401 to every request that does not present one of keys as
-// `Authorization: digest <key>`. Requests for one of openPaths pass without a key. Keys are
-// compared in constant time and never logged
-func APIKeyMiddleware(keys []string, openPaths ...string) gin.HandlerFunc {
+	// legacyKeyScheme is the authorization scheme released global-query builds present an API
+	// key with: `Authorization: digest <key>`. It is accepted, but not declared in the spec
+	legacyKeyScheme = "digest"
+
+	wwwAuthenticateHeaderKey = "WWW-Authenticate"
+)
+
+// APIKeyMiddleware answers 401 to every request for a secured operation that does not present
+// one of keys as `Authorization: Bearer <key>` or `Authorization: digest <key>`. An operation is
+// secured unless it declares an empty security requirement (`security: []`). Keys are compared
+// in constant time and never logged.
+//
+// huma attaches the API middlewares to an operation when it is registered, so the middleware
+// must be installed with UseMiddleware before the first operation is registered
+func APIKeyMiddleware(a huma.API, keys []string) func(huma.Context, func(huma.Context)) {
 	digests := make([][sha256.Size]byte, 0, len(keys))
 	for _, key := range keys {
 		digests = append(digests, sha256.Sum256([]byte(key)))
 	}
-	open := make(map[string]struct{}, len(openPaths))
-	for _, path := range openPaths {
-		open[path] = struct{}{}
-	}
 
-	return func(c *gin.Context) {
-		if _, isOpen := open[c.Request.URL.Path]; isOpen {
-			c.Next()
+	return func(ctx huma.Context, next func(huma.Context)) {
+		if isOpenOperation(ctx.Operation()) {
+			next(ctx)
 			return
 		}
 
-		reason := checkAPIKey(c.Request.Header.Get("Authorization"), digests)
+		reason := checkAPIKey(ctx.Header("Authorization"), digests)
 		if reason == "" {
-			c.Next()
+			next(ctx)
 			return
 		}
 
-		logging.FromContext(c.Request.Context()).Warn("rejected request without valid API key",
+		logger := logging.FromContext(ctx.Context())
+		logger.Warn("rejected request without valid API key",
 			"reason", reason,
-			"method", c.Request.Method,
-			"path", c.Request.URL.Path,
-			"remote_addr", c.Request.RemoteAddr,
+			"method", ctx.Method(),
+			"path", ctx.URL().Path,
+			"remote_addr", ctx.RemoteAddr(),
 		)
-		c.Header(contentTypeHeaderKey, contentTypeHeaderValRFC9457)
-		c.AbortWithStatusJSON(http.StatusUnauthorized, &huma.ErrorModel{
-			Title:  http.StatusText(http.StatusUnauthorized),
-			Status: http.StatusUnauthorized,
-			Detail: DetailUnauthenticated,
-		})
+		ctx.SetHeader(wwwAuthenticateHeaderKey, BearerScheme)
+		if err := huma.WriteErr(a, ctx, http.StatusUnauthorized, DetailUnauthenticated); err != nil {
+			logger.Error("failed to write authentication response", "error", err)
+		}
 	}
+}
+
+// isOpenOperation reports whether op declares that it needs no credential (`security: []`).
+// An operation without a security declaration inherits the document's requirement
+func isOpenOperation(op *huma.Operation) bool {
+	return op != nil && op.Security != nil && len(op.Security) == 0
 }
 
 // checkAPIKey returns why the Authorization header value does not carry a valid key, or an
@@ -62,7 +74,7 @@ func checkAPIKey(header string, digests [][sha256.Size]byte) string {
 		return "missing authorization header"
 	}
 	scheme, key, _ := strings.Cut(header, " ")
-	if !strings.EqualFold(scheme, APIKeyScheme) {
+	if !strings.EqualFold(scheme, BearerScheme) && !strings.EqualFold(scheme, legacyKeyScheme) {
 		return "unsupported authorization scheme"
 	}
 

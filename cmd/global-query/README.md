@@ -36,7 +36,7 @@ The file maps each host ID to the client configuration of its sensor:
 |-|-|
 | `addr` | Sensor API address (`host:port`, `http(s)://host:port` or `unix:/path`) |
 | `scheme` | `http` or `https`, if `addr` carries none |
-| `key` | API key, sent as `Authorization: digest <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)) |
+| `key` | API key, sent as `Authorization: Bearer <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)) |
 | `key_file` | File holding the API key; surrounding whitespace is trimmed. Mutually exclusive with `key` |
 | `token` | Bearer token, sent as `Authorization: Bearer <token>` instead of the key. Sent only over https, a unix socket or to a loopback address |
 | `timeout` | Request timeout |
@@ -92,7 +92,9 @@ With an authorizer configured, each request to `/_query` and `/_query/sse` is tu
 
 **Audit trail.** From the point of authorization on, every log line of a request carries the **principal** as the `principal` field. A scoped query logs at `info` how many host IDs were requested and how many remained after narrowing (`requested`, `remaining`); the dropped host IDs themselves appear at `debug` only, so routine logs do not carry other principals' host names. For the same reason the query arguments of a scoped query are logged with `query_hosts` redacted: the host list as the caller requested it may name hosts outside the scope. The span attributes of a scoped query redact it likewise. A rejected request produces one `warn` line with the authorizer's reason, which is never returned to the caller. The per-request access-log line is written before authorization and does not carry the principal; with tracing enabled, the trace ID joins it to the audit lines, and the host-list span carries the principal as an attribute, also when resolving the host list fails.
 
-**Sensors remain unauthenticated.** Only `global-query` is scoped. A `goProbe` sensor still answers anyone who can reach its API, so the path between `global-query` and the sensors must stay private: it must not be reachable by the callers of `global-query`.
+**Sensors are not scoped.** Only `global-query` is scoped. A `goProbe` sensor answers every caller that presents one of its [API keys](../goProbe/README.md#api-keys), and every caller if it has none, so the path between `global-query` and the sensors must stay private: it must not be reachable by the callers of `global-query`.
+
+**OpenAPI spec.** The spec declares the `bearer` security scheme (`Authorization: Bearer <token>`) for every operation except `/-/health`, `/-/ready` and `/-/info`, with or without an authorizer, so `/docs` offers "Authorize". The authorizer checks the credential on `/_query` and `/_query/sse`.
 
 One authorizer ships in-tree, `header`, described below. Out-of-tree authorizers register through the [contrib mechanism](../../plugins/contrib/README.md), which also documents the contract for plugin authors.
 

@@ -205,14 +205,15 @@ func TestClients_WithTransport_ForwardsTokenFromRequestContext(t *testing.T) {
 }
 
 // TestClients_SendIdenticalHeaders pins that the streaming route carries the same runtime ID
-// and credential as the synchronous one, including the legacy digest key
+// and credential as the synchronous one, including an API key, which is sent as a Bearer
+// credential
 func TestClients_SendIdenticalHeaders(t *testing.T) {
 	addr, received := startScopedServer(t)
 
 	for name, newRunner := range runners {
 		t.Run(name, func(t *testing.T) {
 			_, err := runQuery(context.Background(), newRunner(addr, client.WithAPIKey("legacy")))
-			require.Error(t, err, "a digest key is not a Bearer credential")
+			require.Error(t, err, "the authorizer does not know the key")
 
 			// the proxy records the headers before it responds, so they are present once the
 			// query returned; if the client failed before sending, fail instead of blocking
@@ -222,7 +223,7 @@ func TestClients_SendIdenticalHeaders(t *testing.T) {
 			default:
 				t.Fatal("server received no request")
 			}
-			assert.Equal(t, "digest legacy", headers.Get("Authorization"))
+			assert.Equal(t, "Bearer legacy", headers.Get("Authorization"))
 			assert.Equal(t, info.RuntimeID(), headers.Get(server.RuntimeIDHeaderKey))
 		})
 	}

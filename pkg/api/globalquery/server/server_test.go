@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/els0r/goProbe/v4/internal/spectest"
 	"github.com/els0r/goProbe/v4/pkg/api"
 	"github.com/els0r/goProbe/v4/pkg/api/server"
 	"github.com/els0r/goProbe/v4/pkg/distributed/authz"
@@ -32,6 +33,15 @@ func TestGenerateOpenAPISpec(t *testing.T) {
 
 	err := s.WriteOpenAPISpec(buf)
 	require.Nil(t, err)
+}
+
+// TestGenerateOpenAPISpec_DeclaresSecurity pins that the query operations inherit the
+// document's Bearer requirement and only the info operations are declared open
+func TestGenerateOpenAPISpec_DeclaresSecurity(t *testing.T) {
+	oapi := New("localhost:8146", nil, nil).API().OpenAPI()
+
+	spectest.AssertSecurity(t, oapi)
+	assert.Contains(t, spectest.Operations(t, oapi), "query-post-run")
 }
 
 // operationByID returns the operation registered under id in the OpenAPI spec

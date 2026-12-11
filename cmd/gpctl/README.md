@@ -26,7 +26,7 @@ To push the `interfaces` section of a different file without touching goProbe's 
 |---|---|
 | `-s, --server.addr` | goProbe API address (`host:port` or `unix:/path`) |
 | `-t, --timeout` | request timeout (default `10s`) |
-| `--server.key-file` | file holding the API key goProbe requires (see [API keys](../goProbe/README.md#api-keys)) |
+| `--server.key-file` | file holding the API key goProbe requires, sent as `Authorization: Bearer <key>` (see [API keys](../goProbe/README.md#api-keys)) |
 | `--config` | gpctl configuration file |
 | `status [IFACES] -v` | capture statistics; `-v` adds packet-parsing error counters |
 | `config -r \| -f FILE [--silent]` | reload / apply interface configuration |
