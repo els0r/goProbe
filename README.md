@@ -97,6 +97,15 @@ Both `goProbe` and the distributed query component can be deployed using Docker 
 * [goprobe/query](https://hub.docker.com/repository/docker/goprobe/query)
 * [goprobe/frontend](https://hub.docker.com/repository/docker/goprobe/frontend) - the goquery-ui web front end
 
+Every image is tagged with its version (`4.2.14`, `4.2.14-rc.1`) and its commit, and two channel tags follow the releases:
+
+| Tag | Points at |
+|-|-|
+| `latest` | the newest release |
+| `next` | the newest tag, release candidates included |
+
+Both channels move only after the sensor, query and frontend images of a tag were all built, so the three images under one channel always come from the same version. Pin a version tag for reproducible deployments; follow `next` to test release candidates. Background: [ADR 0006](docs/adr/0006-docker-images-move-latest-and-next-channels-after-all-builds.md).
+
 ### Shell completion
 
 `goQuery` generates its own completion scripts:
@@ -128,7 +137,7 @@ A release is an annotated tag `vX.Y.Z`, or `vX.Y.Z-rc.N` for a pre-release, push
   git push origin vX.Y.Z
   ```
 
-  The `notes` job fails, and the GitHub release is not published, if the tag name is not `vX.Y.Z` or `vX.Y.Z-rc.N`, or if its notes are empty (no Conventional Commits since the previous tag). The same tag push also runs [build-docker.yml](.github/workflows/build-docker.yml), which pushes the Docker images regardless of the notes.
+  The `notes` job fails, and the GitHub release is not published, if the tag name is not `vX.Y.Z` or `vX.Y.Z-rc.N`, or if its notes are empty (no Conventional Commits since the previous tag). The same tag push also runs [build-docker.yml](.github/workflows/build-docker.yml), which pushes the Docker images regardless of the notes and moves the `next` channel, and `latest` for a final release (see [Docker deployment](#docker-deployment)).
 
 ## Authors & Contributors
 
