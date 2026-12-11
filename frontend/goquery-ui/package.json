@@ -33,5 +33,8 @@
     "webpack": "5.107.2",
     "webpack-cli": "7.3.3",
     "webpack-dev-server": "6.2.1"
+  },
+  "overrides": {
+    "css-what": "8.1.0"
   }
 }
