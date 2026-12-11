@@ -47,10 +47,12 @@ else. The authorizer does not receive the HTTP request itself but a read-only
 view of it: headers (all values), TLS connection state and remote address. It
 cannot read the body.
 
-**Where it runs.** Authorization is an operation-level middleware on the two
-routes that dispatch queries (`/_query`, `/_query/sse`). It runs before the
-rate limiter, so rejected requests never consume the shared budget. Validation
-and info routes stay open: they never reach a sensor.
+**Where it runs.** Authorization is an operation-level middleware on the
+query routes: the two that dispatch queries (`/_query`, `/_query/sse`) and the
+validation route (`/_query/validate`), because the OpenAPI spec declares a
+credential for all three. It runs before the rate limiter, so rejected requests
+never consume the shared budget; validation is not rate limited. The info
+routes stay open.
 
 **Who enforces.** The query runner, not the middleware. When an authorizer is
 configured the runner requires a scope on every query, and a query that

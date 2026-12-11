@@ -20,9 +20,10 @@ const (
 )
 
 // AuthorizationMiddleware turns each request into a scope via authorizer and attaches it to
-// the request context. It is meant for the routes that dispatch queries and runs before the
-// rate limiter. A request the authorizer rejects is answered with 401 (unauthenticated), 403
-// (forbidden) or 503 (any other failure, never fail-open), each with a fixed detail
+// the request context. It is meant for the query operations of a distributed API, validation
+// included, and runs before the rate limiter. A request the authorizer rejects is answered
+// with 401 (unauthenticated), 403 (forbidden) or 503 (any other failure, never fail-open),
+// each with a fixed detail
 func AuthorizationMiddleware(a huma.API, authorizer authz.Authorizer) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		scope, err := authorizer.Authorize(ctx.Context(), ctx)

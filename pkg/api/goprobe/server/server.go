@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/els0r/goProbe/v4/cmd/goProbe/config"
 	"github.com/els0r/goProbe/v4/pkg/api"
 	"github.com/els0r/goProbe/v4/pkg/api/server"
@@ -49,10 +48,10 @@ func New(addr, dbPath string, captureManager *capture.Manager, configMonitor *co
 const ifaceKey = "interface"
 
 func (server *Server) registerRoutes() {
-	var middlewares huma.Middlewares
+	var middlewares api.QueryMiddlewares
 	maxConcurrentQueries, rateLimiter, enabled := server.QueryRateLimiter()
 	if enabled {
-		middlewares = append(middlewares, api.RateLimitMiddleware(rateLimiter))
+		middlewares.Run = append(middlewares.Run, api.RateLimitMiddleware(rateLimiter))
 	}
 
 	// query

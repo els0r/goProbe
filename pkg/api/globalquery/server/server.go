@@ -4,7 +4,6 @@ package server
 import (
 	"fmt"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/els0r/goProbe/v4/cmd/global-query/pkg/conf"
 	gqdistributed "github.com/els0r/goProbe/v4/cmd/global-query/pkg/distributed"
 	"github.com/els0r/goProbe/v4/pkg/api"
@@ -37,22 +36,23 @@ func New(addr string, resolvers *hosts.ResolverMap, querier distributed.Querier,
 
 func (server *Server) registerRoutes() {
 	var (
-		middlewares huma.Middlewares
+		middlewares api.QueryMiddlewares
 		opts        []gqdistributed.QueryOption
 	)
 
 	// an authorizer always comes with runner enforcement: a query never runs unscoped
-	// because a middleware was not attached. Authorization runs before the rate limiter
-	// so that rejected requests never consume the shared budget. Without an authorizer
+	// because a middleware was not attached. Authorization covers every query operation,
+	// validation included, and runs before the rate limiter so that rejected requests never
+	// consume the shared budget. Only running a query consumes it. Without an authorizer
 	// queries run unscoped; the global-query command warns about that once at startup
 	if authorizer, ok := server.Authorizer(); ok {
-		middlewares = append(middlewares, api.AuthorizationMiddleware(server.API(), authorizer))
+		middlewares.Auth = append(middlewares.Auth, api.AuthorizationMiddleware(server.API(), authorizer))
 		opts = append(opts, gqdistributed.WithScopeEnforcement())
 	}
 
 	maxConcurrentQueries, rateLimiter, enabled := server.QueryRateLimiter()
 	if enabled {
-		middlewares = append(middlewares, api.RateLimitMiddleware(rateLimiter))
+		middlewares.Run = append(middlewares.Run, api.RateLimitMiddleware(rateLimiter))
 	}
 
 	if maxConcurrentQueries > 0 {
