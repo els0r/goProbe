@@ -57,6 +57,7 @@ jobs:
             SEM_VER=${{ env.SEM_VER }}
 
       - name: Build and push frontend image
+        timeout-minutes: 30
         uses: docker/build-push-action@v6
         with:
           context: ./frontend/goquery-ui

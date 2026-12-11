@@ -159,12 +159,16 @@ jobs:
     - name: Check out code
       uses: actions/checkout@v4
 
+    - name: Set up QEMU
+      uses: docker/setup-qemu-action@v3
+
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v3
 
-    - name: Build frontend image (amd64, no push)
+    - name: Build frontend image (release platforms, no push)
+      timeout-minutes: 30
       uses: docker/build-push-action@v6
       with:
         context: ./frontend/goquery-ui
         push: false
-        platforms: linux/amd64
+        platforms: linux/amd64,linux/arm64,linux/arm/v7
