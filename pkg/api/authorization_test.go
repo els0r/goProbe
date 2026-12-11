@@ -64,7 +64,7 @@ func (r *scopeRecordingRunner) RunStreaming(ctx context.Context, _ *query.Args, 
 func setupAuthorizedAPI(t *testing.T, authorizer authz.Authorizer, runner SSEQueryRunner) humatest.TestAPI {
 	t.Helper()
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", runner, QueryMiddlewares{Auth: huma.Middlewares{AuthorizationMiddleware(api, authorizer)}})
+	RegisterDistributedQueryAPI(api, "test", runner, QueryMiddlewares{Auth: huma.Middlewares{AuthorizationMiddleware(api, authorizer)}})
 	return api
 }
 
@@ -156,7 +156,7 @@ func TestAuthorization_AuthorizedRequest_RunnerObservesScope(t *testing.T) {
 func TestAuthorization_NoAuthorizer_RunnerSeesNoScope(t *testing.T) {
 	runner := &scopeRecordingRunner{}
 	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", runner, QueryMiddlewares{})
+	RegisterDistributedQueryAPI(api, "test", runner, QueryMiddlewares{})
 
 	resp := api.Post(QueryRoute, distributedArgs())
 
@@ -201,32 +201,41 @@ func recordingMiddleware(name string, calls *[]string) func(huma.Context, func(h
 	}
 }
 
-// TestRegisterQueryAPI_MiddlewaresPerOperation pins that validation runs only the Auth
-// middlewares and that the run operations run Auth before Run
+// TestRegisterQueryAPI_MiddlewaresPerOperation pins the middlewares each query operation runs:
+// on a distributed API validation runs only Auth and the run operations run Auth before Run;
+// on a sensor validation runs none and the run operations run the given middlewares
 func TestRegisterQueryAPI_MiddlewaresPerOperation(t *testing.T) {
+	distributed := func(api huma.API, calls *[]string) {
+		RegisterDistributedQueryAPI(api, "test", &scopeRecordingRunner{}, QueryMiddlewares{
+			Auth: huma.Middlewares{recordingMiddleware("auth", calls)},
+			Run:  huma.Middlewares{recordingMiddleware("run", calls)},
+		})
+	}
+	sensor := func(api huma.API, calls *[]string) {
+		RegisterQueryAPI(api, "test", &scopeRecordingRunner{}, huma.Middlewares{recordingMiddleware("run", calls)})
+	}
+
 	tests := []struct {
-		name   string
-		runner query.Runner
-		method string
-		route  string
-		want   []string
+		name     string
+		register func(huma.API, *[]string)
+		method   string
+		route    string
+		want     []string
 	}{
-		{name: "distributed validate POST", runner: &scopeRecordingRunner{}, method: http.MethodPost, route: ValidationRoute, want: []string{"auth"}},
-		{name: "distributed validate GET", runner: &scopeRecordingRunner{}, method: http.MethodGet, route: ValidationRoute + "?query=sip&ifaces=eth0&format=json&query_hosts=hostA", want: []string{"auth"}},
-		{name: "distributed run", runner: &scopeRecordingRunner{}, method: http.MethodPost, route: QueryRoute, want: []string{"auth", "run"}},
-		{name: "distributed run SSE", runner: &scopeRecordingRunner{}, method: http.MethodPost, route: SSEQueryRoute, want: []string{"auth", "run"}},
-		{name: "sensor validate POST", runner: plainRunner{}, method: http.MethodPost, route: ValidationRoute, want: []string{"auth"}},
-		{name: "sensor validate GET", runner: plainRunner{}, method: http.MethodGet, route: ValidationRoute + "?query=sip&ifaces=eth0&format=json", want: []string{"auth"}},
-		{name: "sensor run", runner: plainRunner{}, method: http.MethodPost, route: QueryRoute, want: []string{"auth", "run"}},
+		{name: "distributed validate POST", register: distributed, method: http.MethodPost, route: ValidationRoute, want: []string{"auth"}},
+		{name: "distributed validate GET", register: distributed, method: http.MethodGet, route: ValidationRoute + "?query=sip&ifaces=eth0&format=json&query_hosts=hostA", want: []string{"auth"}},
+		{name: "distributed run", register: distributed, method: http.MethodPost, route: QueryRoute, want: []string{"auth", "run"}},
+		{name: "distributed run SSE", register: distributed, method: http.MethodPost, route: SSEQueryRoute, want: []string{"auth", "run"}},
+		{name: "sensor validate POST", register: sensor, method: http.MethodPost, route: ValidationRoute},
+		{name: "sensor validate GET", register: sensor, method: http.MethodGet, route: ValidationRoute + "?query=sip&ifaces=eth0&format=json"},
+		{name: "sensor run", register: sensor, method: http.MethodPost, route: QueryRoute, want: []string{"run"}},
+		{name: "sensor run SSE", register: sensor, method: http.MethodPost, route: SSEQueryRoute, want: []string{"run"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
 			_, api := humatest.New(t)
-			RegisterQueryAPI(api, "test", tt.runner, QueryMiddlewares{
-				Auth: huma.Middlewares{recordingMiddleware("auth", &calls)},
-				Run:  huma.Middlewares{recordingMiddleware("run", &calls)},
-			})
+			tt.register(api, &calls)
 
 			var args []any
 			if tt.method == http.MethodPost {
@@ -236,40 +245,6 @@ func TestRegisterQueryAPI_MiddlewaresPerOperation(t *testing.T) {
 
 			require.Less(t, resp.Code, http.StatusBadRequest, "body: %s", resp.Body.String())
 			assert.Equal(t, tt.want, calls)
-		})
-	}
-}
-
-// plainRunner runs queries without streaming, like a sensor does
-type plainRunner struct{}
-
-func (plainRunner) Run(context.Context, *query.Args) (*results.Result, error) {
-	return results.New(), nil
-}
-
-// TestAuthorization_SensorQueryRoutes_DeclareNoAuthorizationStatuses pins that only the
-// distributed query routes are scoped: the sensor's query and validation operations declare
-// none of the statuses
-func TestAuthorization_SensorQueryRoutes_DeclareNoAuthorizationStatuses(t *testing.T) {
-	_, api := humatest.New(t)
-	RegisterQueryAPI(api, "test", plainRunner{}, QueryMiddlewares{})
-
-	paths := api.OpenAPI().Paths
-	tests := []struct {
-		id string
-		op *huma.Operation
-	}{
-		{id: "query-post-run", op: paths[QueryRoute].Post},
-		{id: "query-post-validate", op: paths[ValidationRoute].Post},
-		{id: "query-get-validate", op: paths[ValidationRoute].Get},
-	}
-	for _, tt := range tests {
-		t.Run(tt.id, func(t *testing.T) {
-			require.NotNil(t, tt.op)
-			assert.Equal(t, tt.id, tt.op.OperationID)
-			for _, status := range []string{"401", "403", "503"} {
-				assert.NotContains(t, tt.op.Responses, status)
-			}
 		})
 	}
 }

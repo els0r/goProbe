@@ -38,9 +38,24 @@ func TestGenerateOpenAPISpec_DeclaresSecurity(t *testing.T) {
 	spectest.AssertSecurity(t, oapi)
 	ops := spectest.Operations(t, oapi)
 	for _, id := range []string{
-		"query-post-run", getStatusSingle, getStatusMultiple,
+		"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate",
+		getStatusSingle, getStatusMultiple,
 		getConfigSingle, getConfigMultiple, updateConfigOpName, reloadConfigOpName,
 	} {
 		assert.Contains(t, ops, id)
+	}
+}
+
+// TestGenerateOpenAPISpec_QueryRoutesDeclareNoAuthorizationStatuses pins that the sensor's
+// query operations declare none of the statuses of global-query's authorizer
+func TestGenerateOpenAPISpec_QueryRoutesDeclareNoAuthorizationStatuses(t *testing.T) {
+	ops := spectest.Operations(t, New("127.0.0.1:8145", t.TempDir(), nil, nil).API().OpenAPI())
+
+	for _, id := range []string{"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate"} {
+		t.Run(id, func(t *testing.T) {
+			require.Contains(t, ops, id)
+			assert.NotContains(t, ops[id].Responses, "403")
+			assert.NotContains(t, ops[id].Responses, "503")
+		})
 	}
 }

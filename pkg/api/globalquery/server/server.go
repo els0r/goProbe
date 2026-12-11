@@ -59,7 +59,7 @@ func (server *Server) registerRoutes() {
 		sem := make(chan struct{}, maxConcurrentQueries)
 		opts = append(opts, gqdistributed.WithMaxConcurrent(sem))
 	}
-	api.RegisterQueryAPI(server.API(),
+	api.RegisterDistributedQueryAPI(server.API(),
 		fmt.Sprintf("global-query/%s", version.Short()),
 		gqdistributed.NewQueryRunner(server.hostListResolvers, server.querier, opts...),
 		middlewares,
