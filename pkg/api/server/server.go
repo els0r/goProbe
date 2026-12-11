@@ -30,6 +30,14 @@ const (
 	RuntimeIDHeaderKey = "X-GOPROBE-RUNTIME-ID"
 
 	maxMultipartMemory = 32 << 20 // 32 MiB
+
+	// SecuritySchemeBearer names the security scheme every operation requires unless it
+	// declares `security: []`
+	SecuritySchemeBearer = "bearer"
+
+	securitySchemeBearerDescription = "goProbe: one of its API keys (`api.keys`, `api.keys_file`), " +
+		"required only if keys are configured. global-query: a token its authorizer verifies, " +
+		"required only if an authorizer is configured."
 )
 
 // Option denotes a functional option fo a default server instance
@@ -38,8 +46,8 @@ type Option func(*DefaultServer)
 // DefaultServer is the default API server, allowing middlewares and settings to be
 // re-used across binaries serving an API
 type DefaultServer struct {
-	// keys are the API keys a request must present (`Authorization: digest <key>`). Without
-	// keys, the API is open
+	// keys are the API keys a request for a secured operation must present
+	// (`Authorization: Bearer <key>`). Without keys, the API is open
 	keys []string
 
 	debug bool
@@ -131,8 +139,11 @@ func WithAuthorizer(authorizer authz.Authorizer) Option {
 	}
 }
 
-// WithKeys requires every request, except for the health and readiness routes, to present one
-// of keys as `Authorization: digest <key>`. Without keys, the API is open
+// WithKeys requires every request for a secured operation to present one of keys as
+// `Authorization: Bearer <key>` (`Authorization: digest <key>` is accepted as well). An
+// operation is secured unless it declares `security: []`. The docs routes, /metrics and
+// /debug/pprof are not operations and stay open. Without keys, no check is installed and
+// the API is open
 func WithKeys(keys ...string) Option {
 	return func(server *DefaultServer) {
 		server.keys = keys
@@ -199,27 +210,44 @@ func NewDefault(serviceName, addr string, opts ...Option) *DefaultServer {
 	router.Use(gin.Recovery())
 	router.Use(s.buildCORSMiddleware())
 
-	// the key check precedes every route, the info route included. Health and readiness
-	// stay open for probes
-	if len(s.keys) > 0 {
-		router.Use(api.APIKeyMiddleware(s.keys, api.HealthRoute, api.ReadyRoute))
-	}
-
 	// make sure that unix sockets are handled if they are provided
 	s.unixSocketFile = api.ExtractUnixSocket(addr)
 
 	s.router = router
 
 	// get a documented API
-	s.api = humagin.New(s.router, huma.DefaultConfig(serviceName, version.Short()))
+	s.api = humagin.New(s.router, apiConfig(serviceName))
 
-	// register info routes before any other middleware so they are exempt from logging
+	// huma attaches the API middlewares to an operation when it is registered, so the key
+	// check is installed before the first operation
+	if len(s.keys) > 0 {
+		s.api.UseMiddleware(api.APIKeyMiddleware(s.api, s.keys))
+	}
+
+	// register info routes before the gin middlewares so they are exempt from logging
 	// and/or tracing
 	s.registerInfoRoutes()
 
 	s.registerMiddlewares()
 
 	return s
+}
+
+// apiConfig returns the huma configuration of the API. The spec declares the Bearer scheme
+// and requires it for every operation that does not declare `security: []`, independent of
+// whether keys are configured, so that a generated spec matches every deployment
+func apiConfig(serviceName string) huma.Config {
+	cfg := huma.DefaultConfig(serviceName, version.Short())
+	if cfg.Components.SecuritySchemes == nil {
+		cfg.Components.SecuritySchemes = make(map[string]*huma.SecurityScheme)
+	}
+	cfg.Components.SecuritySchemes[SecuritySchemeBearer] = &huma.SecurityScheme{
+		Type:        "http",
+		Scheme:      "bearer",
+		Description: securitySchemeBearerDescription,
+	}
+	cfg.Security = []map[string][]string{{SecuritySchemeBearer: {}}}
+	return cfg
 }
 
 // API returns the huma API server which is used to register and document endpoints

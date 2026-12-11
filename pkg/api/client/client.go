@@ -66,7 +66,8 @@ func WithRequestTimeout(timeout time.Duration) Option {
 	}
 }
 
-// WithAPIKey sets the API key to be presented to the API server
+// WithAPIKey sets the API key presented to the API server as a Bearer credential
+// (Authorization: Bearer <key>) on every request
 func WithAPIKey(key string) Option {
 	return func(c *DefaultClient) {
 		if key != "" {
@@ -259,7 +260,7 @@ func (c *DefaultClient) authorization() string {
 	case c.token != "":
 		return "Bearer " + c.token
 	case c.key != "":
-		return "digest " + c.key
+		return "Bearer " + c.key
 	}
 	return ""
 }

@@ -58,7 +58,13 @@ The API is able to bind on UNIX sockets.
 
 ### API keys
 
-With at least one key configured, every request must present one of them as `Authorization: digest <key>`, or the API answers `401`. Only `/-/health` and `/-/ready` stay open, for liveness and readiness probes; `/-/info`, `/metrics`, `/debug/pprof`, the OpenAPI documentation and the query and control routes all need a key. Without keys the API is open, and goProbe logs a warning at startup.
+By default no key is configured and the API is open: every route answers without a credential, and goProbe logs a warning at startup.
+
+With at least one key configured, every operation the [OpenAPI spec](#documentation) secures needs one of the keys as `Authorization: Bearer <key>`, or the API answers `401` with `WWW-Authenticate: Bearer`. That covers the query, status and config routes. `Authorization: digest <key>` is accepted as well; the spec does not declare it. These routes stay open:
+
+- `/-/health`, `/-/ready` and `/-/info`, which the spec declares with `security: []`.
+- The OpenAPI documentation: `/openapi.yaml`, `/openapi.json`, `/docs` and `/schemas`.
+- `/metrics` and `/debug/pprof`. Restrict them at the network level.
 
 | Key | Meaning |
 |-|-|
@@ -85,11 +91,10 @@ The clients present a key as follows:
 
 - `global-query`'s API client querier: `key` or `key_file` per sensor ([querier configuration](../global-query/README.md#api-client-querier-configuration)).
 - [gpctl](../gpctl/): `--server.key-file`.
-- A Prometheus scrape of `/metrics`: `authorization: {type: digest, credentials_file: <file>}`.
 
 ### Documentation
 
-The goProbe API is described by an OpenAPI 3.0.3 specification generated from the registered routes. A running goProbe serves it at `/openapi.yaml` (also `/openapi.json`) with interactive documentation at `/docs`. To write the spec to a file without starting the capture, run:
+The goProbe API is described by an OpenAPI 3.0.3 specification generated from the registered routes. A running goProbe serves it at `/openapi.yaml` (also `/openapi.json`) with interactive documentation at `/docs`, which offers "Authorize" for the Bearer key. The spec declares the `bearer` security scheme whether or not keys are configured, so a spec written to a file matches every deployment. To write the spec to a file without starting the capture, run:
 
 ```sh
 ./goProbe --config goprobe.yaml --openapi.spec-outfile goprobe_openapi.yaml

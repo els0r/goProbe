@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/els0r/goProbe/v4/pkg/api"
 	gpclient "github.com/els0r/goProbe/v4/pkg/api/goprobe/client"
 	"github.com/els0r/goProbe/v4/pkg/api/server"
@@ -18,9 +19,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const serverKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const (
+	serverKey   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	securedPath = "/secured"
+)
 
-// startKeyedServer serves an API that requires serverKey on a unix socket and returns its address
+// startKeyedServer serves an API that requires serverKey for its secured operation on a unix
+// socket and returns its address
 func startKeyedServer(t *testing.T) string {
 	t.Helper()
 
@@ -33,6 +38,8 @@ func startKeyedServer(t *testing.T) string {
 
 	// client and server share this process and its runtime ID, which the recursion guard rejects
 	srv := server.NewDefault("goprobe", addr, server.WithKeys(serverKey), server.WithNoRecursionDetection())
+	huma.Register(srv.API(), huma.Operation{OperationID: "get-secured", Method: http.MethodGet, Path: securedPath},
+		func(context.Context, *struct{}) (*struct{}, error) { return nil, nil })
 	go func() {
 		if err := srv.Serve(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			t.Errorf("serve: %v", err)
@@ -66,10 +73,10 @@ func TestKeyFile_EndToEnd(t *testing.T) {
 		path     string
 		expected int
 	}{
-		{name: "with key_file", cfg: "key_file: " + keyFile, path: api.InfoRoute, expected: http.StatusOK},
-		{name: "without key_file", path: api.InfoRoute, expected: http.StatusUnauthorized},
-		{name: "with wrong key_file", cfg: "key_file: " + wrongKeyFile, path: api.InfoRoute, expected: http.StatusUnauthorized},
-		{name: "health without key_file", path: api.HealthRoute, expected: http.StatusOK},
+		{name: "with key_file", cfg: "key_file: " + keyFile, path: securedPath, expected: http.StatusNoContent},
+		{name: "without key_file", path: securedPath, expected: http.StatusUnauthorized},
+		{name: "with wrong key_file", cfg: "key_file: " + wrongKeyFile, path: securedPath, expected: http.StatusUnauthorized},
+		{name: "info without key_file", path: api.InfoRoute, expected: http.StatusOK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

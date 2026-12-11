@@ -16,7 +16,7 @@ func TestNewFromConfig_Authorization(t *testing.T) {
 		expected string
 	}{
 		{name: "no credential", expected: ""},
-		{name: "key", cfg: Config{Key: "legacy"}, expected: "digest legacy"},
+		{name: "key", cfg: Config{Key: "legacy"}, expected: "Bearer legacy"},
 		{name: "token", cfg: Config{Token: "s3cr3t"}, expected: "Bearer s3cr3t"},
 		{name: "token takes precedence over key", cfg: Config{Key: "legacy", Token: "s3cr3t"}, expected: "Bearer s3cr3t"},
 	}

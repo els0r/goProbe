@@ -16,7 +16,7 @@ services:
       - API_ADDR=127.0.0.1:3005
       - API_METRICS=1
       - API_PROFILING=0
-      # every request except /-/health and /-/ready must present a key (Authorization: digest <key>)
+      # every operation except /-/health, /-/ready and /-/info needs a key (Authorization: Bearer <key>)
       - API_KEYS=48fd01fa8f8b12a31fdc614c27c6c273459fe7755a141e9e8deed9f65123f97d
     volumes:
       - db:/var/lib/goprobe/db
