@@ -30,6 +30,20 @@ The query server is set up in a way that different query runners can be used to 
 
 Each distributed query runner will rely on specific configuration. In the case of the API client querier, the `global-query` server needs knowledge on how to reach a given host that was specified in the hosts list.
 
+The file maps each host ID to the client configuration of its sensor:
+
+| Key | Meaning |
+|-|-|
+| `addr` | Sensor API address (`host:port`, `http(s)://host:port` or `unix:/path`) |
+| `scheme` | `http` or `https`, if `addr` carries none |
+| `key` | API key, sent as `Authorization: Bearer <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)) |
+| `key_file` | File holding the API key; surrounding whitespace is trimmed. Mutually exclusive with `key` |
+| `token` | Bearer token, sent as `Authorization: Bearer <token>` instead of the key. Sent only over https, a unix socket or to a loopback address |
+| `timeout` | Request timeout |
+| `log` | Log every request |
+
+A `key_file` that is missing, unreadable or empty, or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
+
 An example configuration for the API Client Querier is available under [global-query-api-client-querier-example-config.yaml](../../examples/config/global-query-api-client-querier-example-config.yaml).
 
 ### Custom Query Runners
@@ -70,7 +84,7 @@ authorizer:
   config: ./my-authorizer.yaml
 ```
 
-With an authorizer configured, each request to `/_query` and `/_query/sse` is turned into a **scope** before fan-out: host IDs outside the scope are dropped silently, a request whose every host lies outside the scope is answered with `403`, a request without a valid credential with `401`. Any other authorizer or scope-filter failure, including an unreachable provider, is answered with `503`: authorization never fails open. The vocabulary (host ID, principal, scope) is defined in [CONTEXT.md](../../CONTEXT.md), the design in [ADR 0003](../../docs/adr/0003-global-query-scopes-queries-by-host-id-before-fan-out.md).
+With an authorizer configured, each request to `/_query`, `/_query/sse` and `/_query/validate` is turned into a **scope**, and a query is narrowed to it before fan-out: host IDs outside the scope are dropped silently, a query whose every host lies outside the scope is answered with `403`, a request without a valid credential with `401`. Validation runs no query, so the scope does not narrow it, and it does not count against the query rate limit. Any other authorizer or scope-filter failure, including an unreachable provider, is answered with `503`: authorization never fails open. The vocabulary (host ID, principal, scope) is defined in [CONTEXT.md](../../CONTEXT.md), the design in [ADR 0003](../../docs/adr/0003-global-query-scopes-queries-by-host-id-before-fan-out.md).
 
 **No authorizer (the default).** Queries run as **unscoped queries**: every caller reaches every host. The server warns once at startup. This default flips to fail-closed with the next major version, where unscoped operation becomes an explicit opt-in.
 
@@ -78,7 +92,9 @@ With an authorizer configured, each request to `/_query` and `/_query/sse` is tu
 
 **Audit trail.** From the point of authorization on, every log line of a request carries the **principal** as the `principal` field. A scoped query logs at `info` how many host IDs were requested and how many remained after narrowing (`requested`, `remaining`); the dropped host IDs themselves appear at `debug` only, so routine logs do not carry other principals' host names. For the same reason the query arguments of a scoped query are logged with `query_hosts` redacted: the host list as the caller requested it may name hosts outside the scope. The span attributes of a scoped query redact it likewise. A rejected request produces one `warn` line with the authorizer's reason, which is never returned to the caller. The per-request access-log line is written before authorization and does not carry the principal; with tracing enabled, the trace ID joins it to the audit lines, and the host-list span carries the principal as an attribute, also when resolving the host list fails.
 
-**Sensors remain unauthenticated.** Only `global-query` is scoped. A `goProbe` sensor still answers anyone who can reach its API, so the path between `global-query` and the sensors must stay private: it must not be reachable by the callers of `global-query`.
+**Sensors are not scoped.** Only `global-query` is scoped. A `goProbe` sensor answers every caller that presents one of its [API keys](../goProbe/README.md#api-keys), and every caller if it has none, so the path between `global-query` and the sensors must stay private: it must not be reachable by the callers of `global-query`.
+
+**OpenAPI spec.** The spec declares the `bearer` security scheme (`Authorization: Bearer <token>`) for every operation except `/-/health`, `/-/ready` and `/-/info`, with or without an authorizer, so `/docs` offers "Authorize". The authorizer checks the credential on `/_query`, `/_query/sse` and `/_query/validate`.
 
 One authorizer ships in-tree, `header`, described below. Out-of-tree authorizers register through the [contrib mechanism](../../plugins/contrib/README.md), which also documents the contract for plugin authors.
 

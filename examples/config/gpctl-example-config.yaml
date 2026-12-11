@@ -2,5 +2,7 @@ server:
   # addr defines under which address goProbe's API server is reachable. For unix sockets,
   # the prefix unix: is required
   addr: "unix:/var/run/goprobe"
+  # key-file names the file holding the API key, if goProbe requires one (api.keys / api.keys_file)
+  # key-file: /etc/goprobe/keys/client.key
 # timeout specifies the timeout for calls to goProbe's API server. This is used for all requests
 timeout: 30s

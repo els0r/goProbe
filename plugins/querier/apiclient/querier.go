@@ -65,6 +65,14 @@ func New(cfgPath string) (*APIClientQuerier, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read in config: %w", err)
 	}
+	for host, cfg := range a.APIEndpoints {
+		if cfg == nil {
+			continue
+		}
+		if err := cfg.LoadKeyFile(); err != nil {
+			return nil, fmt.Errorf("endpoint %s: %w", host, err)
+		}
+	}
 	return a, nil
 }
 

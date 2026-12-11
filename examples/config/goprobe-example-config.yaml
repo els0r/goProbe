@@ -69,6 +69,11 @@ api:
   profiling: true
   # metrics enables scraping of metrics via /metrics endpoint
   metrics: true
+  # keys_file names a file with one API key per line (# comments and blank lines are
+  # skipped). Without keys the API is open. Once any key is configured (keys_file or keys),
+  # every operation except /-/health, /-/ready and /-/info requires
+  # "Authorization: Bearer <key>". The docs, /metrics and /debug/pprof stay open
+  # keys_file: /etc/goprobe/keys/api-keys
   # disable_iface_metrics disables per-interface metrics
   # disable_iface_metrics: false
   # query_rate_limit limits the queries served by the API

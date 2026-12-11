@@ -204,6 +204,7 @@ type APIConfig struct {
 	Profiling           bool                 `json:"profiling" yaml:"profiling" mapstructure:"profiling"`
 	Timeout             int                  `json:"request_timeout" yaml:"request_timeout" mapstructure:"request_timeout"`
 	Keys                []string             `json:"keys" yaml:"keys" mapstructure:"keys"`
+	KeysFile            string               `json:"keys_file" yaml:"keys_file" mapstructure:"keys_file"`
 	QueryRateLimit      QueryRateLimitConfig `json:"query_rate_limit" yaml:"query_rate_limit" mapstructure:"query_rate_limit"`
 }
 
@@ -491,16 +492,17 @@ func IsRegexpInterfaceMatcher(iface IfaceName) bool {
 	return strings.HasPrefix(iface, "/") && strings.HasSuffix(iface, "/")
 }
 
+// checkKeyConstraints rejects short and demo keys. Its errors never contain the key
 func checkKeyConstraints(key string) error {
 	// enforce long API keys (e.g. SHA256)
 	if len(key) < 32 {
-		return fmt.Errorf("API key '%s' considered insecure: insufficient key length %d", key, len(key))
+		return fmt.Errorf("API key considered insecure: insufficient key length %d", len(key))
 	}
 
 	// check if someone actually used one of the demo keys
 	_, usedIt := demoKeys[key]
 	if usedIt {
-		return fmt.Errorf("API key '%s' considered compromised: identical to demo-key in README.md", key)
+		return errors.New("API key considered compromised: identical to demo-key in README.md")
 	}
 	return nil
 }

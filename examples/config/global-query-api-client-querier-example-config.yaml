@@ -3,6 +3,9 @@ hostA:
   timeout: 5s
   log: true
 hostB:
-  addr: "192.168.1.1:8145"
+  addr: "192.0.2.10:8145"
+  # key_file holds the API key hostB's goProbe requires (api.keys / api.keys_file),
+  # sent as "Authorization: Bearer <key>". Use either key or key_file
+  key_file: /etc/goprobe/keys/client.key
   timeout: 15s
   log: true

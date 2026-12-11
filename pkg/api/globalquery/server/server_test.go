@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/els0r/goProbe/v4/internal/spectest"
 	"github.com/els0r/goProbe/v4/pkg/api"
 	"github.com/els0r/goProbe/v4/pkg/api/server"
 	"github.com/els0r/goProbe/v4/pkg/distributed/authz"
@@ -34,6 +36,15 @@ func TestGenerateOpenAPISpec(t *testing.T) {
 	require.Nil(t, err)
 }
 
+// TestGenerateOpenAPISpec_DeclaresSecurity pins that the query operations inherit the
+// document's Bearer requirement and only the info operations are declared open
+func TestGenerateOpenAPISpec_DeclaresSecurity(t *testing.T) {
+	oapi := New("localhost:8146", nil, nil).API().OpenAPI()
+
+	spectest.AssertSecurity(t, oapi)
+	assert.Contains(t, spectest.Operations(t, oapi), "query-post-run")
+}
+
 // operationByID returns the operation registered under id in the OpenAPI spec
 func operationByID(t *testing.T, oapi *huma.OpenAPI, id string) *huma.Operation {
 	t.Helper()
@@ -49,15 +60,21 @@ func operationByID(t *testing.T, oapi *huma.OpenAPI, id string) *huma.Operation 
 }
 
 // TestGenerateOpenAPISpec_QueryRoutesDeclareAuthorizationStatuses pins that generated clients
-// learn about the statuses the authorizer may answer with on both query routes
+// learn about the statuses the authorizer may answer with on every query operation, each
+// declared as huma declares an operation's errors
 func TestGenerateOpenAPISpec_QueryRoutesDeclareAuthorizationStatuses(t *testing.T) {
 	oapi := New("localhost:8146", nil, nil).API().OpenAPI()
 
-	for _, id := range []string{"query-post-run", "query-post-run-sse"} {
+	for _, id := range []string{"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate"} {
 		t.Run(id, func(t *testing.T) {
 			op := operationByID(t, oapi, id)
-			for _, status := range []string{"401", "403", "503"} {
-				assert.Contains(t, op.Responses, status)
+			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
+				resp, ok := op.Responses[strconv.Itoa(status)]
+				require.True(t, ok, "status %d not declared", status)
+				assert.Equal(t, http.StatusText(status), resp.Description)
+				require.Len(t, resp.Content, 1)
+				require.Contains(t, resp.Content, "application/problem+json")
+				assert.Equal(t, spectest.ErrorModelRef, resp.Content["application/problem+json"].Schema.Ref)
 			}
 		})
 	}
@@ -297,15 +314,25 @@ func (rejectingAuthorizer) Authorize(context.Context, authz.Request) (authz.Scop
 	return nil, authz.ErrUnauthenticated
 }
 
-// TestServer_WithAuthorizer_OpenRoutesStayOpen pins that routes which never reach a sensor
-// answer without a credential while an authorizer that rejects everything is configured
+// validateGETRoute is the GET validation route with valid query args
+const validateGETRoute = api.ValidationRoute + "?query=sip&ifaces=eth0&format=json&query_hosts=h1"
+
+// validArgsBody returns valid distributed query args as a JSON body
+func validArgsBody(t *testing.T) []byte {
+	t.Helper()
+	body, err := json.Marshal(query.Args{Query: "sip", Ifaces: "eth0", Format: "json", QueryHosts: "h1"})
+	require.NoError(t, err)
+	return body
+}
+
+// TestServer_WithAuthorizer_OpenRoutesStayOpen pins that the info routes answer without a
+// credential while an authorizer that rejects everything is configured
 func TestServer_WithAuthorizer_OpenRoutesStayOpen(t *testing.T) {
 	client := startServer(t, &recordingQuerier{queried: make(chan hosts.Hosts, 1)},
 		server.WithAuthorizer(rejectingAuthorizer{}),
 	)
 
-	validArgs, err := json.Marshal(query.Args{Query: "sip", Ifaces: "eth0", Format: "json", QueryHosts: "h1"})
-	require.NoError(t, err)
+	validArgs := validArgsBody(t)
 
 	tests := []struct {
 		name   string
@@ -317,9 +344,9 @@ func TestServer_WithAuthorizer_OpenRoutesStayOpen(t *testing.T) {
 		{name: "health", method: http.MethodGet, path: api.HealthRoute, status: http.StatusOK},
 		{name: "ready", method: http.MethodGet, path: api.ReadyRoute, status: http.StatusOK},
 		{name: "info", method: http.MethodGet, path: api.InfoRoute, status: http.StatusOK},
-		{name: "validate GET", method: http.MethodGet, path: api.ValidationRoute + "?query=sip&ifaces=eth0&format=json&query_hosts=h1", status: http.StatusNoContent},
-		{name: "validate POST", method: http.MethodPost, path: api.ValidationRoute, body: validArgs, status: http.StatusNoContent},
-		// control: the query route itself is guarded by the same authorizer
+		// control: the query routes are guarded by the same authorizer
+		{name: "validate GET is rejected", method: http.MethodGet, path: validateGETRoute, status: http.StatusUnauthorized},
+		{name: "validate POST is rejected", method: http.MethodPost, path: api.ValidationRoute, body: validArgs, status: http.StatusUnauthorized},
 		{name: "query POST is rejected", method: http.MethodPost, path: api.QueryRoute, body: validArgs, status: http.StatusUnauthorized},
 	}
 	for _, tt := range tests {
@@ -329,6 +356,79 @@ func TestServer_WithAuthorizer_OpenRoutesStayOpen(t *testing.T) {
 			assert.Equal(t, tt.status, resp.status)
 		})
 	}
+}
+
+// TestServer_ValidationRoutes_Authorization pins that the authorizer guards both validation
+// routes, and that they stay open without an authorizer
+func TestServer_ValidationRoutes_Authorization(t *testing.T) {
+	headerAuth := server.WithAuthorizer(headerAuthorizer{scopes: map[string]hosts.Hosts{
+		"alice": {"h1"},
+		"bob":   {"elsewhere"},
+	}})
+
+	tests := []struct {
+		name      string
+		opts      []server.Option
+		principal string
+		status    int
+	}{
+		{name: "no credential", opts: []server.Option{headerAuth}, status: http.StatusUnauthorized},
+		{name: "invalid credential", opts: []server.Option{server.WithAuthorizer(rejectingAuthorizer{})}, principal: "alice", status: http.StatusUnauthorized},
+		{name: "unknown principal", opts: []server.Option{headerAuth}, principal: "mallory", status: http.StatusForbidden},
+		{name: "valid credential", opts: []server.Option{headerAuth}, principal: "alice", status: http.StatusNoContent},
+		// validation runs no query, so the scope does not narrow it
+		{name: "valid credential, no host in scope", opts: []server.Option{headerAuth}, principal: "bob", status: http.StatusNoContent},
+		{name: "no authorizer", status: http.StatusNoContent},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			querier := &recordingQuerier{queried: make(chan hosts.Hosts, 1)}
+			client := startServer(t, querier, tt.opts...)
+
+			get := doRequest(t, client, http.MethodGet, validateGETRoute, nil, tt.principal)
+			post := doRequest(t, client, http.MethodPost, api.ValidationRoute, validArgsBody(t), tt.principal)
+
+			assert.Equal(t, tt.status, get.status, "GET body: %s", get.body)
+			assert.Equal(t, tt.status, post.status, "POST body: %s", post.body)
+			assert.Empty(t, querier.queried)
+		})
+	}
+}
+
+// TestServer_ValidationRoutes_BypassRateLimit pins that validation neither consumes the query
+// budget nor is blocked once it is exhausted
+func TestServer_ValidationRoutes_BypassRateLimit(t *testing.T) {
+	const burst = 1
+
+	querier := &recordingQuerier{queried: make(chan hosts.Hosts, 1)}
+	authorizer := headerAuthorizer{scopes: map[string]hosts.Hosts{"alice": {"h1"}}}
+	client := startServer(t, querier,
+		server.WithAuthorizer(authorizer),
+		// the budget never refills during the test, so only the burst is available
+		server.WithQueryRateLimit(rate.Every(time.Hour), burst, 0),
+	)
+
+	validate := func(t *testing.T) {
+		t.Helper()
+		get := doRequest(t, client, http.MethodGet, validateGETRoute, nil, "alice")
+		require.Equal(t, http.StatusNoContent, get.status, "GET body: %s", get.body)
+		post := doRequest(t, client, http.MethodPost, api.ValidationRoute, validArgsBody(t), "alice")
+		require.Equal(t, http.StatusNoContent, post.status, "POST body: %s", post.body)
+	}
+
+	for i := 0; i < 2*burst; i++ {
+		validate(t)
+	}
+
+	for i := 0; i < burst; i++ {
+		resp := postQuery(t, client, "alice")
+		require.Equal(t, http.StatusOK, resp.status, "query %d after validations", i)
+		assert.Equal(t, hosts.Hosts{"h1"}, receiveQueried(t, querier))
+	}
+	resp := postQuery(t, client, "alice")
+	require.Equal(t, http.StatusTooManyRequests, resp.status, "burst must be exhausted by queries only")
+
+	validate(t)
 }
 
 func TestServer_WithoutAuthorizer_QueriesRunUnscoped(t *testing.T) {

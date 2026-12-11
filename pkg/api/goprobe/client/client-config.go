@@ -2,6 +2,10 @@ package client
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -10,6 +14,8 @@ type Config struct {
 	Scheme string `json:"scheme" yaml:"scheme"`
 	Addr   string `json:"addr" yaml:"addr"`
 	Key    string `json:"key,omitempty" yaml:"key,omitempty"`
+	// KeyFile names a file holding the key. LoadKeyFile reads it into Key
+	KeyFile string `json:"key_file,omitempty" yaml:"key_file,omitempty"`
 	// Token is presented as a Bearer credential. It takes precedence over Key
 	Token string `json:"token,omitempty" yaml:"token,omitempty"`
 
@@ -18,13 +24,54 @@ type Config struct {
 	Log bool `json:"log" yaml:"log"`
 }
 
-// ErrorEmptyAddress denotes that an empty config has been provided
-var ErrorEmptyAddress = errors.New("no endpoint address (host:port) provided")
+var (
+	// ErrorEmptyAddress denotes that an empty config has been provided
+	ErrorEmptyAddress = errors.New("no endpoint address (host:port) provided")
+
+	// ErrKeyAndKeyFile denotes a config that sets both key and key_file
+	ErrKeyAndKeyFile = errors.New("key and key_file are mutually exclusive")
+
+	// ErrEmptyKeyFile denotes a key file that holds no key
+	ErrEmptyKeyFile = errors.New("key file holds no key")
+)
 
 // Validate validates the configuration
 func (cfg *Config) Validate() error {
 	if cfg.Addr == "" {
 		return ErrorEmptyAddress
 	}
+	if cfg.Key != "" && cfg.KeyFile != "" {
+		return ErrKeyAndKeyFile
+	}
 	return nil
+}
+
+// LoadKeyFile reads the key from KeyFile into Key. Without a KeyFile it does nothing. Setting
+// both Key and KeyFile, a missing or unreadable file, or an empty one is an error
+func (cfg *Config) LoadKeyFile() error {
+	if cfg.KeyFile == "" {
+		return nil
+	}
+	if cfg.Key != "" {
+		return ErrKeyAndKeyFile
+	}
+	key, err := ReadKeyFile(cfg.KeyFile)
+	if err != nil {
+		return err
+	}
+	cfg.Key = key
+	return nil
+}
+
+// ReadKeyFile returns the key held in the file at path, with surrounding whitespace trimmed
+func ReadKeyFile(path string) (string, error) {
+	b, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return "", fmt.Errorf("failed to read key file: %w", err)
+	}
+	key := strings.TrimSpace(string(b))
+	if key == "" {
+		return "", fmt.Errorf("%w: %s", ErrEmptyKeyFile, path)
+	}
+	return key, nil
 }

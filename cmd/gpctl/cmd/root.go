@@ -11,6 +11,8 @@ import (
 
 	"github.com/els0r/goProbe/v4/cmd/gpctl/pkg/conf"
 	"github.com/els0r/goProbe/v4/pkg/api"
+	apiclient "github.com/els0r/goProbe/v4/pkg/api/client"
+	"github.com/els0r/goProbe/v4/pkg/api/goprobe/client"
 	"github.com/els0r/goProbe/v4/pkg/version"
 	"github.com/els0r/telemetry/logging"
 	"github.com/spf13/cobra"
@@ -54,6 +56,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", defaultCfgFile, "config file")
 
 	rootCmd.PersistentFlags().StringP(conf.GoProbeServerAddr, "s", "", "server address of goProbe API")
+	rootCmd.PersistentFlags().String(conf.GoProbeServerKeyFile, "", "file holding the API key presented to the goProbe API")
 	rootCmd.PersistentFlags().DurationP(conf.RequestTimeout, "t", defaultRequestTimeout, "request timeout / deadline for goProbe API")
 
 	_ = viper.BindPFlags(rootCmd.PersistentFlags())
@@ -116,6 +119,19 @@ func verifyArgs(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("%s: %w", conf.GoProbeServerAddr, err)
 	}
 	return nil
+}
+
+// newClient creates a client for the goProbe API that presents the key from the configured
+// key file, if any
+func newClient() (*client.Client, error) {
+	cfg := &client.Config{
+		Addr:    viper.GetString(conf.GoProbeServerAddr),
+		KeyFile: viper.GetString(conf.GoProbeServerKeyFile),
+	}
+	if err := cfg.LoadKeyFile(); err != nil {
+		return nil, fmt.Errorf("%s: %w", conf.GoProbeServerKeyFile, err)
+	}
+	return client.New(cfg.Addr, apiclient.WithAPIKey(cfg.Key)), nil
 }
 
 func rootEntrypoint(_ *cobra.Command, _ []string) error {

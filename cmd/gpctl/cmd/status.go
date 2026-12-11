@@ -10,14 +10,11 @@ import (
 	"sort"
 	"time"
 
-	"github.com/els0r/goProbe/v4/cmd/gpctl/pkg/conf"
-	"github.com/els0r/goProbe/v4/pkg/api/goprobe/client"
 	"github.com/els0r/goProbe/v4/pkg/capture/capturetypes"
 	"github.com/els0r/goProbe/v4/pkg/formatting"
 	"github.com/els0r/goProbe/v4/pkg/types"
 	"github.com/els0r/goProbe/v4/pkg/types/shellformat"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 	"github.com/xlab/tablewriter"
 )
 
@@ -48,7 +45,10 @@ func init() {
 }
 
 func statusEntrypoint(ctx context.Context, cmd *cobra.Command, args []string) error {
-	client := client.New(viper.GetString(conf.GoProbeServerAddr))
+	client, err := newClient()
+	if err != nil {
+		return err
+	}
 
 	ifaces := args
 

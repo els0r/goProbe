@@ -11,12 +11,9 @@ import (
 	"time"
 
 	"github.com/els0r/goProbe/v4/cmd/goProbe/config"
-	"github.com/els0r/goProbe/v4/cmd/gpctl/pkg/conf"
-	"github.com/els0r/goProbe/v4/pkg/api/goprobe/client"
 	"github.com/els0r/goProbe/v4/pkg/capture/capturetypes"
 	"github.com/els0r/goProbe/v4/pkg/types/shellformat"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 	"github.com/xlab/tablewriter"
 )
 
@@ -61,7 +58,10 @@ func init() {
 }
 
 func configEntrypoint(ctx context.Context, cmd *cobra.Command, args []string) error {
-	client := client.New(viper.GetString(conf.GoProbeServerAddr))
+	client, err := newClient()
+	if err != nil {
+		return err
+	}
 
 	// If the user specifies both a reload from disk and provided a config, abort (and show usage)
 	if file != "" && reload {
@@ -130,7 +130,10 @@ func configEntrypoint(ctx context.Context, cmd *cobra.Command, args []string) er
 }
 
 func reloadConfig(ctx context.Context) error {
-	client := client.New(viper.GetString(conf.GoProbeServerAddr))
+	client, err := newClient()
+	if err != nil {
+		return err
+	}
 
 	// send update call
 	enabled, updated, disabled, err := client.ReloadConfig(ctx)
@@ -146,7 +149,10 @@ func reloadConfig(ctx context.Context) error {
 }
 
 func updateConfig(ctx context.Context, file string, silent bool) error {
-	client := client.New(viper.GetString(conf.GoProbeServerAddr))
+	client, err := newClient()
+	if err != nil {
+		return err
+	}
 
 	// get the config from disk
 	gpConfig, err := config.ParseFile(file)
