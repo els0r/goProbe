@@ -26,6 +26,17 @@ Keep them straight — they bump different fields and fire on different events.
   against and pins by default. `image.tag` overrides it per deployment. It is
   an exact pin, not a floating tag — installs are reproducible (ADR 0002).
 
+## Docker image channels
+
+- **Channel** — a Docker image tag that moves with releases: `latest` is the
+  newest final release, `next` the newest tag of any kind, release candidates
+  included. A channel moves only after the sensor, query and frontend images
+  of a tag were all built. See ADR 0006.
+  _Avoid_: stable, edge.
+
+- **Version tag** — `:<X.Y.Z>` or `:<X.Y.Z-rc.N>`, and the commit tag beside
+  it. Pushed by the build itself and never moved.
+
 ## Distributed query authorization
 
 Language for scoping `global-query` results to what a caller may see. Two
