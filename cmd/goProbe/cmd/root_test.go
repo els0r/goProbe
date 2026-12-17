@@ -398,7 +398,7 @@ interfaces:
 	assert.NotContains(t, reloaded.Interfaces, "eth40")
 }
 
-func TestLoadConfigKeysFile(t *testing.T) {
+func TestInitConfigKeysFile(t *testing.T) {
 	const (
 		fileKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		envKey  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -448,7 +448,8 @@ func TestLoadConfigKeysFile(t *testing.T) {
 			require.NoError(t, rootCmd.ParseFlags(args))
 			viper.Set(conf.ConfigFile, configPath)
 
-			cfg, err := loadConfig()
+			cfg := &gpconf.Config{}
+			err = initConfig(cfg)
 			if tt.err {
 				require.Error(t, err)
 				return
@@ -457,4 +458,42 @@ func TestLoadConfigKeysFile(t *testing.T) {
 			assert.Equal(t, tt.expected, cfg.API.Keys)
 		})
 	}
+}
+
+func TestLoadConfigSucceedsAfterKeysFileRemoved(t *testing.T) {
+	const fileKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	viper.Reset()
+
+	tempDir := t.TempDir()
+	keysFile := filepath.Join(tempDir, "api-keys")
+	require.NoError(t, os.WriteFile(keysFile, []byte(fileKey+"\n"), 0o600))
+
+	configPath := filepath.Join(tempDir, "goprobe.yaml")
+	configContent := "db:\n  path: /tmp/db\napi:\n  addr: localhost:8145\n  keys_file: " + keysFile + "\n" +
+		"interfaces:\n  eth0:\n    ring_buffer:\n      block_size: 1048576\n      num_blocks: 4\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0o600))
+
+	rootCmd, err := newRootCmd(func(_ context.Context, _ *gpconf.Config) error { return nil })
+	require.NoError(t, err)
+	require.NoError(t, rootCmd.ParseFlags([]string{"--config=" + configPath}))
+	viper.Set(conf.ConfigFile, configPath)
+
+	cfg := &gpconf.Config{}
+	require.NoError(t, initConfig(cfg))
+	require.Equal(t, []string{fileKey}, cfg.API.Keys)
+
+	require.NoError(t, os.Remove(keysFile))
+
+	reloaded, err := loadConfig()
+	require.NoError(t, err)
+	assert.Contains(t, reloaded.Interfaces, "eth0")
+	assert.Equal(t, keysFile, reloaded.API.KeysFile)
+
+	monitor, err := gpconf.NewMonitor(configPath, gpconf.WithInitialConfig(cfg))
+	require.NoError(t, err)
+	monitor.SetLoader(loadConfig)
+	_, _, _, err = monitor.Reload(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{fileKey}, cfg.API.Keys, "startup keys must not change on reload")
 }

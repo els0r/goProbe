@@ -180,6 +180,12 @@ func initConfig(cfg *gpconf.Config) error {
 		cfg.Interfaces = make(gpconf.Ifaces)
 	}
 
+	// The keys file is read once at startup: config reloads only update the interfaces, so
+	// a key file that is rotated or removed later neither changes the API keys nor fails a reload
+	if err := cfg.API.LoadKeysFile(); err != nil {
+		return fmt.Errorf("failed to load API keys: %w", err)
+	}
+
 	return nil
 }
 
@@ -232,10 +238,6 @@ func loadConfig() (*gpconf.Config, error) {
 	// API QueryRateLimit: float64 to rate.Limit
 	if viper.IsSet(flagAPIQueryRateLimitMaxReq) {
 		cfg.API.QueryRateLimit.MaxReqPerSecond = rate.Limit(viper.GetFloat64(flagAPIQueryRateLimitMaxReq))
-	}
-
-	if err := cfg.API.LoadKeysFile(); err != nil {
-		return nil, fmt.Errorf("failed to load API keys: %w", err)
 	}
 
 	return cfg, nil
@@ -388,9 +390,11 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 			// enable global query rate limit if provided
 			server.WithQueryRateLimit(config.API.QueryRateLimit.MaxReqPerSecond, config.API.QueryRateLimit.MaxBurst, config.API.QueryRateLimit.MaxConcurrent),
 		}
-		if len(config.API.Keys) > 0 {
-			apiOptions = append(apiOptions, server.WithKeys(config.API.Keys...))
-			logger.Info("API requires a key", "keys", len(config.API.Keys))
+		// The keys come from the startup configuration: only initConfig merges the keys file,
+		// the monitor's config is the reload loader's output
+		if keys := cfg.API.Keys; len(keys) > 0 {
+			apiOptions = append(apiOptions, server.WithKeys(keys...))
+			logger.Info("API requires a key", "keys", len(keys))
 		} else {
 			logger.Warn("API is open: no API keys configured", "hint", "set "+flagAPIKeysFile+" or "+flagAPIKeys)
 		}
