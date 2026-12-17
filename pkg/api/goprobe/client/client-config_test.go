@@ -71,6 +71,27 @@ func TestConfig_LoadKeyFile(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.expected, cfg.Key)
+			assert.Empty(t, cfg.KeyFile, "a loaded key file is cleared")
+		})
+	}
+}
+
+func TestConfig_LoadKeyFile_LoadedConfigStaysValid(t *testing.T) {
+	tests := []struct {
+		name  string
+		check func(cfg *Config) error
+	}{
+		{name: "Validate", check: (*Config).Validate},
+		{name: "second LoadKeyFile", check: (*Config).LoadKeyFile},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{Addr: "localhost:8145", KeyFile: writeKeyFile(t, testKey)}
+			require.NoError(t, cfg.LoadKeyFile())
+
+			require.NoError(t, tt.check(&cfg))
+			assert.Equal(t, testKey, cfg.Key)
+			assert.Empty(t, cfg.KeyFile)
 		})
 	}
 }

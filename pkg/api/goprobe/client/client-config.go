@@ -14,7 +14,7 @@ type Config struct {
 	Scheme string `json:"scheme" yaml:"scheme"`
 	Addr   string `json:"addr" yaml:"addr"`
 	Key    string `json:"key,omitempty" yaml:"key,omitempty"`
-	// KeyFile names a file holding the key. LoadKeyFile reads it into Key
+	// KeyFile names a file holding the key. LoadKeyFile reads it into Key and clears KeyFile
 	KeyFile string `json:"key_file,omitempty" yaml:"key_file,omitempty"`
 	// Token is presented as a Bearer credential. It takes precedence over Key
 	Token string `json:"token,omitempty" yaml:"token,omitempty"`
@@ -46,8 +46,9 @@ func (cfg *Config) Validate() error {
 	return nil
 }
 
-// LoadKeyFile reads the key from KeyFile into Key. Without a KeyFile it does nothing. Setting
-// both Key and KeyFile, a missing or unreadable file, or an empty one is an error
+// LoadKeyFile reads the key from KeyFile into Key and clears KeyFile, so that a loaded Config
+// passes Validate and LoadKeyFile again. Without a KeyFile it does nothing. Setting both Key
+// and KeyFile, a missing or unreadable file, or an empty one is an error
 func (cfg *Config) LoadKeyFile() error {
 	if cfg.KeyFile == "" {
 		return nil
@@ -60,6 +61,7 @@ func (cfg *Config) LoadKeyFile() error {
 		return err
 	}
 	cfg.Key = key
+	cfg.KeyFile = ""
 	return nil
 }
 
