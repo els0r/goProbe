@@ -56,10 +56,14 @@ func newRootCmd(run runFunc) (*cobra.Command, error) {
 	rootCmd := &cobra.Command{
 		Use:   "goProbe",
 		Short: "goProbe is a network traffic metadata capture tool",
-		PreRunE: func(*cobra.Command, []string) error {
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			err := initConfig(cfg)
 			if err != nil {
 				return fmt.Errorf("failed to initialize configuration: %w", err)
+			}
+
+			if err := checkKeysFlagWithProfiling(cmd, cfg); err != nil {
+				return err
 			}
 
 			if err := cfg.Validate(); err != nil {
@@ -145,7 +149,7 @@ func registerFlags(cmd *cobra.Command, cfg *gpconf.Config) error {
 	pflags.BoolVar(&cfg.API.DisableIfaceMetrics, flagAPIDisableIfaceMetrics, false, "disable per-interface metrics")
 	pflags.BoolVar(&cfg.API.Profiling, flagAPIProfiling, false, "enable API profiling")
 	pflags.IntVar(&cfg.API.Timeout, flagAPITimeout, 0, "API request timeout in seconds")
-	pflags.StringSliceVar(&cfg.API.Keys, flagAPIKeys, nil, "API keys; once set, every API operation except health, readiness and info requires one as 'Authorization: Bearer <key>'. Without keys the API is open")
+	pflags.StringSliceVar(&cfg.API.Keys, flagAPIKeys, nil, "API keys; once set, every API operation except health, readiness and info requires one as 'Authorization: Bearer <key>'. Without keys the API is open. Rejected with "+flagAPIProfiling+", which exposes the command line: use "+flagAPIKeysFile+" or API_KEYS")
 	pflags.StringVar(&cfg.API.KeysFile, flagAPIKeysFile, "", "file with one API key per line (# comments and blank lines skipped), merged with "+flagAPIKeys)
 	pflags.Float64(flagAPIQueryRateLimitMaxReq, 0, "maximum query requests per second")
 	pflags.IntVar(&cfg.API.QueryRateLimit.MaxBurst, flagAPIQueryRateLimitMaxBurst, 0, "maximum query burst size")
@@ -156,6 +160,18 @@ func registerFlags(cmd *cobra.Command, cfg *gpconf.Config) error {
 	pflags.IntVar(&cfg.LocalBuffers.NumBuffers, flagLocalBuffersNumBuffers, 0, "number of local buffers")
 
 	return viper.BindPFlags(pflags)
+}
+
+// errKeysFlagWithProfiling denotes API keys passed on the command line while profiling is enabled:
+// the pprof cmdline endpoint serves the process arguments, keys included
+var errKeysFlagWithProfiling = errors.New("--" + flagAPIKeys + " cannot be used with " + flagAPIProfiling +
+	" enabled, since /debug/pprof/cmdline exposes the command line: pass the keys with --" + flagAPIKeysFile + " or API_KEYS")
+
+func checkKeysFlagWithProfiling(cmd *cobra.Command, cfg *gpconf.Config) error {
+	if cfg.API.Profiling && cmd.Flags().Changed(flagAPIKeys) {
+		return errKeysFlagWithProfiling
+	}
+	return nil
 }
 
 // initConfig reads in config file and ENV variables if set.

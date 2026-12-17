@@ -73,6 +73,8 @@ With at least one key configured, every operation the [OpenAPI spec](#documentat
 
 A key must be at least 32 characters long, e.g. `openssl rand -hex 32`. A `keys_file` that is missing, unreadable or holds no key stops goProbe at startup. Keys are read at startup; restart goProbe to apply a changed key file.
 
+With `api.profiling` enabled, goProbe refuses to start if keys are passed with the `--api.keys` flag: `/debug/pprof/cmdline` serves the command line. Pass them with `--api.keys_file`, `API_KEYS` or the configuration file.
+
 Keep keys out of the configuration file and the environment by pointing `api.keys_file` (or `API_KEYS_FILE`) at a file readable only by goProbe's user:
 
 ```yaml

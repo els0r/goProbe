@@ -35,7 +35,6 @@ func TestNewRootCmd(t *testing.T) {
 				"--syslog_flows=true",
 				"--api.addr=127.0.0.1:8080",
 				"--api.metrics=true",
-				"--api.profiling=true",
 				"--api.keys=59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8",
 				"--api.query_rate_limit.max_req_per_sec=10.5",
 				"--api.query_rate_limit.max_burst=1",
@@ -58,7 +57,7 @@ func TestNewRootCmd(t *testing.T) {
 					Addr:                "127.0.0.1:8080",
 					Metrics:             true,
 					DisableIfaceMetrics: false,
-					Profiling:           true,
+					Profiling:           false,
 					Timeout:             0,
 					Keys:                []string{"59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8"},
 					QueryRateLimit: gpconf.QueryRateLimitConfig{
@@ -496,4 +495,83 @@ func TestLoadConfigSucceedsAfterKeysFileRemoved(t *testing.T) {
 	_, _, _, err = monitor.Reload(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{fileKey}, cfg.API.Keys, "startup keys must not change on reload")
+}
+
+func TestKeysFlagWithProfiling(t *testing.T) {
+	const key = "59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8"
+
+	keysFile := filepath.Join(t.TempDir(), "api-keys")
+	require.NoError(t, os.WriteFile(keysFile, []byte(key+"\n"), 0o600))
+
+	tests := []struct {
+		name      string
+		args      []string
+		cfgAPI    string // api section of the config file
+		env       map[string]string
+		profiling bool
+		expectErr error
+	}{
+		{
+			name:      "keys flag with profiling flag",
+			args:      []string{"--api.keys=" + key, "--api.profiling=true"},
+			expectErr: errKeysFlagWithProfiling,
+		},
+		{
+			name:      "keys flag with profiling from config file",
+			args:      []string{"--api.keys=" + key},
+			cfgAPI:    "  profiling: true\n",
+			expectErr: errKeysFlagWithProfiling,
+		},
+		{
+			name: "keys flag without profiling",
+			args: []string{"--api.keys=" + key},
+		},
+		{
+			name:      "keys from env with profiling",
+			args:      []string{"--api.profiling=true"},
+			env:       map[string]string{"API_KEYS": key},
+			profiling: true,
+		},
+		{
+			name:      "keys from config file with profiling",
+			args:      []string{"--api.profiling=true"},
+			cfgAPI:    "  keys:\n    - " + key + "\n",
+			profiling: true,
+		},
+		{
+			name:      "keys file flag with profiling",
+			args:      []string{"--api.profiling=true", "--api.keys_file=" + keysFile},
+			profiling: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			configPath := filepath.Join(t.TempDir(), "goprobe.yaml")
+			configContent := "db:\n  path: /tmp/db\nautodetection:\n  enabled: true\napi:\n  addr: localhost:8145\n" + tt.cfgAPI
+			require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0o600))
+
+			var capturedCfg *gpconf.Config
+			rootCmd, err := newRootCmd(func(_ context.Context, cfg *gpconf.Config) error {
+				capturedCfg = cfg
+				return nil
+			})
+			require.NoError(t, err)
+			rootCmd.SetArgs(append([]string{"--config=" + configPath}, tt.args...))
+
+			err = rootCmd.Execute()
+			if tt.expectErr != nil {
+				require.ErrorIs(t, err, tt.expectErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, capturedCfg)
+			assert.Equal(t, tt.profiling, capturedCfg.API.Profiling)
+			assert.Equal(t, []string{key}, capturedCfg.API.Keys)
+		})
+	}
 }
