@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/els0r/goProbe/v4/cmd/gpctl/pkg/conf"
@@ -114,12 +115,19 @@ func verifyArgs(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	_, _, err := net.SplitHostPort(serverAddr)
-	if err != nil {
+	// accept an http:// or https:// prefix; any other scheme stays part of hostPort
+	_, hostPort := api.ExtractSchemeAddr(serverAddr)
+	if strings.Contains(hostPort, "://") {
+		return fmt.Errorf("%s: %w: %q", conf.GoProbeServerAddr, errUnsupportedScheme, serverAddr)
+	}
+	if _, _, err := net.SplitHostPort(hostPort); err != nil {
 		return fmt.Errorf("%s: %w", conf.GoProbeServerAddr, err)
 	}
 	return nil
 }
+
+// errUnsupportedScheme denotes a server address with a scheme other than http or https
+var errUnsupportedScheme = errors.New("unsupported scheme, use http:// or https://")
 
 // newClient creates a client for the goProbe API that presents the key from the configured
 // key file, if any
