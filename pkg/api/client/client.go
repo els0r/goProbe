@@ -190,15 +190,15 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 	return c
 }
 
-// ErrCleartextCredential is returned for requests that would send the client's Bearer token
-// unencrypted to a remote host
-var ErrCleartextCredential = errors.New("refusing to send bearer token in cleartext")
+// ErrCleartextCredential is returned for requests that would send the client's credential
+// (Bearer token or API key) unencrypted to a remote host
+var ErrCleartextCredential = errors.New("refusing to send credential in cleartext")
 
-// credentialError returns the error with which requests are refused if the client's Bearer
-// token would be sent in cleartext to a remote origin. Unix sockets and loopback addresses
-// do not leave the host and are exempt
+// credentialError returns the error with which requests are refused if the client's credential
+// (Bearer token or API key) would be sent in cleartext to a remote origin. Unix sockets and
+// loopback addresses do not leave the host and are exempt
 func (c *DefaultClient) credentialError(unixSocket bool) error {
-	if c.token == "" || unixSocket || c.origin.scheme == "https" || isLoopback(c.origin.host) {
+	if c.authorization() == "" || unixSocket || c.origin.scheme == "https" || isLoopback(c.origin.host) {
 		return nil
 	}
 	return fmt.Errorf("%w to %s://%s: use an https:// address, a unix socket or a loopback address",

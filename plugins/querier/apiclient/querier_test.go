@@ -27,10 +27,10 @@ func TestNew_KeyFile(t *testing.T) {
 			name: "key_file fills key",
 			cfg: `
 sensor-a:
-  addr: sensor-a.example.com:8145
+  addr: https://sensor-a.example.com:8145
   key_file: ` + keyFile + `
 sensor-b:
-  addr: 192.0.2.10:8145
+  addr: https://192.0.2.10:8145
   key: ` + testKey + `
 sensor-c:
   addr: "[2001:db8::10]:8145"
@@ -41,7 +41,7 @@ sensor-c:
 			name: "key and key_file",
 			cfg: `
 sensor-a:
-  addr: sensor-a.example.com:8145
+  addr: https://sensor-a.example.com:8145
   key: ` + testKey + `
   key_file: ` + keyFile + `
 `,
@@ -51,7 +51,7 @@ sensor-a:
 			name: "missing key_file",
 			cfg: `
 sensor-a:
-  addr: sensor-a.example.com:8145
+  addr: https://sensor-a.example.com:8145
   key_file: ` + keyFile + `.missing
 `,
 			err: os.ErrNotExist,
