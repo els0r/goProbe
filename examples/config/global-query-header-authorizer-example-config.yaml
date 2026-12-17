@@ -14,6 +14,10 @@
 # header arriving more than once is answered 403; that catches a gateway appending a second
 # header line, but not a proxy that folds a client-sent value into the gateway's.
 #
+# The authorizer runs on /_query, /_query/sse and /_query/validate (GET and POST): the gateway
+# must set the scope header on all of them. Without it, /_query/validate is answered 403 and
+# goquery-ui stops before it runs the query.
+#
 # Unknown keys in this file fail startup, so a misspelled key cannot silently fall back to a
 # default. So does a second YAML document (after a "---" separator): its keys would be ignored
 # and leave the authorizer reading a default header the gateway does not replace.

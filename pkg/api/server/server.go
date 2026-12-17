@@ -39,7 +39,9 @@ const (
 
 	securitySchemeBearerDescription = "goProbe: one of its API keys (`api.keys`, `api.keys_file`), " +
 		"required only if keys are configured. global-query: a token its authorizer verifies, " +
-		"required only if an authorizer is configured."
+		"required only if an authorizer is configured. With the `header` authorizer the scope " +
+		"comes from a header the trusted gateway sets: send requests through that gateway, " +
+		"a Bearer token entered here alone grants nothing."
 )
 
 // Option denotes a functional option fo a default server instance

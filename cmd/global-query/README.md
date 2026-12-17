@@ -120,6 +120,8 @@ Config file (see the [example](../../examples/config/global-query-header-authori
 
 Rules:
 
+- The authorizer runs on `/_query`, `/_query/sse` and `/_query/validate` (GET and POST). The gateway must set the scope header on all of them: without it, `/_query/validate` is answered with `403` and goquery-ui stops before it runs the query.
+
 - The scope header holds a comma-separated list of host IDs. Each is trimmed, duplicates are dropped, and host IDs are matched exactly. There is no wildcard: a literal `*` is an ordinary host ID that matches nothing.
 - A missing scope header, an empty one (also one holding only whitespace and commas), or one arriving **more than once** is answered with `403`. The repetition rule catches a gateway that appends a second header line instead of replacing the client's; it is a safety net, not a substitute for the gateway replacing the header. It cannot catch an intermediate proxy that folds repeated headers into one comma-joined value (RFC 9110 allows combining list-valued headers, and some gateways do it): a client-sent value folded into the gateway's arrives as a single header and passes. Hence the gateway must **replace**, never append, and no proxy between gateway and `global-query` may fold headers. The authorizer never answers `401`: it does not authenticate.
 - The principal is the value of the principal header. It is reported as `unknown` when the header is absent, empty or arrives **more than once** (with an appending gateway the first value would be the client's, and the audit trail must not record it), capped at 256 runes before it is stored and logged, and never influences the decision: a repeated principal header does not reject the request.
