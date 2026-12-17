@@ -5,7 +5,10 @@ hostA:
 hostB:
   addr: "192.0.2.10:8145"
   # key_file holds the API key hostB's goProbe requires (api.keys / api.keys_file),
-  # sent as "Authorization: Bearer <key>". Use either key or key_file
-  key_file: /etc/goprobe/keys/client.key
+  # sent as "Authorization: Bearer <key>". Use either key or key_file. A key is sent only
+  # over https, a unix socket or to a loopback address, so a keyed remote sensor needs an
+  # https:// addr, e.g. a TLS-terminating proxy in front of its goProbe:
+  # addr: "https://192.0.2.10:8145"
+  # key_file: /etc/goprobe/keys/client.key
   timeout: 15s
   log: true
