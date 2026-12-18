@@ -10,12 +10,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/els0r/goProbe/v4/cmd/global-query/pkg/conf"
 	"github.com/els0r/goProbe/v4/internal/logtest"
+	"github.com/els0r/goProbe/v4/internal/spectest"
 	"github.com/els0r/goProbe/v4/pkg/api"
+	gqserver "github.com/els0r/goProbe/v4/pkg/api/globalquery/server"
 	"github.com/els0r/goProbe/v4/pkg/distributed"
 	"github.com/els0r/goProbe/v4/pkg/distributed/authz"
 	"github.com/els0r/goProbe/v4/pkg/distributed/hosts"
@@ -93,7 +96,7 @@ func configureServer(t *testing.T, authorizerType string) {
 	viper.Set("hosts.resolvers", []map[string]string{})
 	viper.Set(conf.HostsResolverType, stringresolver.Type)
 	viper.Set(conf.QuerierType, testQuerierType)
-	viper.Set(conf.AuthorizerType, authorizerType)
+	viper.Set(conf.APIAuthzType, authorizerType)
 }
 
 // startConfiguredServer builds the server from the viper config the way the server command
@@ -192,7 +195,7 @@ func countUnscopedWarnings(records []logRecord) (n int) {
 	return n
 }
 
-func TestServerCommand_AuthorizerFlags(t *testing.T) {
+func TestServerCommand_AuthFlags(t *testing.T) {
 	viper.Reset()
 	cmd, err := serverCommand()
 	require.NoError(t, err)
@@ -202,8 +205,10 @@ func TestServerCommand_AuthorizerFlags(t *testing.T) {
 		key  string
 		def  string
 	}{
-		{name: "authorizer type flag", key: conf.AuthorizerType, def: conf.DefaultAuthorizerType},
-		{name: "authorizer config flag", key: conf.AuthorizerConfig, def: ""},
+		{name: "authn keys flag", key: conf.APIAuthnKeys, def: "[]"},
+		{name: "authn keys file flag", key: conf.APIAuthnKeysFile, def: ""},
+		{name: "authz type flag", key: conf.APIAuthzType, def: conf.DefaultAPIAuthzType},
+		{name: "authz config flag", key: conf.APIAuthzConfig, def: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			flag := cmd.PersistentFlags().Lookup(tc.key)
@@ -211,6 +216,92 @@ func TestServerCommand_AuthorizerFlags(t *testing.T) {
 			assert.Equal(t, tc.def, flag.DefValue)
 		})
 	}
+}
+
+func TestCheckKeysFlagWithProfiling(t *testing.T) {
+	keysFile := writeKeysFile(t, testKeyA+"\n")
+
+	tests := []struct {
+		name      string
+		args      []string
+		env       map[string]string
+		expectErr error
+	}{
+		{name: "keys flag with profiling", args: []string{"--api.authn.keys=" + testKeyA, "--profiling.enabled"}, expectErr: errKeysFlagWithProfiling},
+		{name: "keys flag without profiling", args: []string{"--api.authn.keys=" + testKeyA}},
+		{name: "keys file flag with profiling", args: []string{"--api.authn.keys_file=" + keysFile, "--profiling.enabled"}},
+		{name: "keys from env with profiling", args: []string{"--profiling.enabled"}, env: map[string]string{envAPIAuthnKeys: testKeyA}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "__"))
+			viper.AutomaticEnv()
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			cmd, err := serverCommand()
+			require.NoError(t, err)
+			require.NoError(t, cmd.ParseFlags(tt.args))
+
+			err = checkKeysFlagWithProfiling(cmd)
+			if tt.expectErr != nil {
+				require.ErrorIs(t, err, tt.expectErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+// TestAuthOptions_DeclaresSecurity pins that the configured keys and authorizer decide the
+// security the spec declares, as written with --openapi.spec-outfile
+func TestAuthOptions_DeclaresSecurity(t *testing.T) {
+	tests := []struct {
+		name       string
+		keys       []string
+		authorizer string
+		secured    bool
+	}{
+		{name: "without keys or authorizer"},
+		{name: "with keys", keys: []string{testKeyA}, secured: true},
+		{name: "with authorizer", authorizer: testAuthorizerType, secured: true},
+		{name: "with keys and authorizer", keys: []string{testKeyA}, authorizer: testAuthorizerType, secured: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			configureServer(t, tt.authorizer)
+			viper.Set(conf.APIAuthnKeys, tt.keys)
+
+			opts, err := authOptions(context.Background())
+			require.NoError(t, err)
+			oapi := gqserver.New("127.0.0.1:8146", nil, nil, opts...).API().OpenAPI()
+
+			if tt.secured {
+				spectest.AssertSecurity(t, oapi)
+				return
+			}
+			spectest.AssertNoSecurity(t, oapi)
+		})
+	}
+}
+
+func TestServer_ConfiguredKeys_OverHTTP(t *testing.T) {
+	configureServer(t, "")
+	viper.Set(conf.APIAuthnKeys, []string{testKeyA})
+	client := startConfiguredServer(t)
+
+	t.Run("query without key is unauthenticated", func(t *testing.T) {
+		status, body := doQueryWithHeader(t, client, http.Header{})
+		require.Equal(t, http.StatusUnauthorized, status, "body: %s", body)
+		assert.Empty(t, testQuerier.queried)
+	})
+
+	t.Run("query with key runs", func(t *testing.T) {
+		status, body := doQueryWithHeader(t, client, http.Header{"Authorization": {api.BearerScheme + " " + testKeyA}})
+		require.Equal(t, http.StatusOK, status, "body: %s", body)
+		assert.Equal(t, hosts.Hosts{"h1", "h2", "h3"}, receiveQueried(t))
+	})
 }
 
 func TestServer_NoAuthorizer_WarnsOnceAtStartup(t *testing.T) {
@@ -267,7 +358,7 @@ func TestServer_HeaderAuthorizer_OverHTTP(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte("trusted: true\n"), 0o600))
 
 	configureServer(t, headerAuthorizerType)
-	viper.Set(conf.AuthorizerConfig, cfgPath)
+	viper.Set(conf.APIAuthzConfig, cfgPath)
 	client := startConfiguredServer(t)
 
 	t.Run("scope header sent once narrows the query", func(t *testing.T) {
@@ -294,7 +385,7 @@ func TestServer_HeaderAuthorizer_RefusesToStartUntrusted(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte("trusted: false\n"), 0o600))
 
 	configureServer(t, headerAuthorizerType)
-	viper.Set(conf.AuthorizerConfig, cfgPath)
+	viper.Set(conf.APIAuthzConfig, cfgPath)
 
 	_, err := newAPIServer(context.Background(), "localhost:0")
 	require.ErrorContains(t, err, "trusted: true")

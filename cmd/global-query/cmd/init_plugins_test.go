@@ -3,15 +3,105 @@ package cmd
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/els0r/goProbe/v4/cmd/global-query/pkg/conf"
+	"github.com/els0r/goProbe/v4/pkg/api"
 	"github.com/els0r/goProbe/v4/pkg/distributed/hosts"
 	"github.com/els0r/goProbe/v4/plugins/querier/apiclient"
 	"github.com/els0r/goProbe/v4/plugins/resolver/stringresolver"
 	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+const (
+	testKeyA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	testKeyB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
+// writeKeysFile writes content to a keys file and returns its path
+func writeKeysFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "api-keys")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o400))
+	return path
+}
+
+// TestInitAuthn pins where the API keys come from: api.authn.keys and api.authn.keys_file,
+// set as flags, in the config file or in the environment, the file's keys merged after the
+// keys. Invalid or missing keys files and insecure keys fail the start
+func TestInitAuthn(t *testing.T) {
+	keysFile := writeKeysFile(t, "# rotated monthly\n"+testKeyB+"\n")
+
+	tests := []struct {
+		name     string
+		config   string            // YAML config file
+		set      map[string]any    // viper keys, as set by flags
+		env      map[string]string // environment
+		expected []string
+		err      error
+		errNot   string // the error must not contain this
+	}{
+		{name: "no keys"},
+		{name: "keys", set: map[string]any{conf.APIAuthnKeys: []string{testKeyA}}, expected: []string{testKeyA}},
+		{name: "keys file", set: map[string]any{conf.APIAuthnKeysFile: keysFile}, expected: []string{testKeyB}},
+		{
+			name:     "keys and keys file merged",
+			set:      map[string]any{conf.APIAuthnKeys: []string{testKeyA}, conf.APIAuthnKeysFile: keysFile},
+			expected: []string{testKeyA, testKeyB},
+		},
+		{
+			name:     "keys and keys file from config file",
+			config:   "api:\n  authn:\n    keys:\n      - " + testKeyA + "\n    keys_file: " + keysFile + "\n",
+			expected: []string{testKeyA, testKeyB},
+		},
+		{name: "keys from env", env: map[string]string{"API_AUTHN_KEYS": testKeyA + "," + testKeyB}, expected: []string{testKeyA, testKeyB}},
+		{name: "keys file from env", env: map[string]string{"API_AUTHN_KEYS_FILE": keysFile}, expected: []string{testKeyB}},
+		{name: "missing keys file", set: map[string]any{conf.APIAuthnKeysFile: filepath.Join(t.TempDir(), "missing")}, err: os.ErrNotExist},
+		{name: "empty keys file", set: map[string]any{conf.APIAuthnKeysFile: writeKeysFile(t, "# none yet\n")}, err: api.ErrNoKeysInFile},
+		{name: "insecure key", set: map[string]any{conf.APIAuthnKeys: []string{"tooshort"}}, errNot: "tooshort"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			// the server command binds the flags that make the keys known to viper
+			_, err := serverCommand()
+			require.NoError(t, err)
+			viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "__"))
+			viper.AutomaticEnv()
+			if tt.config != "" {
+				viper.SetConfigType("yaml")
+				require.NoError(t, viper.ReadConfig(strings.NewReader(tt.config)))
+			}
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			for k, v := range tt.set {
+				viper.Set(k, v)
+			}
+
+			authn, err := initAuthn()
+			switch {
+			case tt.err != nil:
+				require.ErrorIs(t, err, tt.err)
+				return
+			case tt.errNot != "":
+				require.Error(t, err)
+				assert.NotContains(t, err.Error(), tt.errNot, "the error must not reveal the key")
+				return
+			}
+			require.NoError(t, err)
+			if tt.expected == nil {
+				assert.Empty(t, authn.Keys)
+				return
+			}
+			assert.Equal(t, tt.expected, authn.Keys)
+		})
+	}
+}
 
 func TestInitQuerier_UsesViperAndReturnsAPIClientQuerier(t *testing.T) {
 	viper.Reset()
@@ -57,8 +147,8 @@ func TestInitResolvers_AppendsFlagAndStringResolver(t *testing.T) {
 
 func TestInitAuthorizer_EmptyType_YieldsNoAuthorizer(t *testing.T) {
 	viper.Reset()
-	viper.Set(conf.AuthorizerType, "")
-	viper.Set(conf.AuthorizerConfig, "")
+	viper.Set(conf.APIAuthzType, "")
+	viper.Set(conf.APIAuthzConfig, "")
 
 	a, err := initAuthorizer(context.Background())
 	require.NoError(t, err)
@@ -67,8 +157,8 @@ func TestInitAuthorizer_EmptyType_YieldsNoAuthorizer(t *testing.T) {
 
 func TestInitAuthorizer_UnknownType_ReturnsErrorNamingType(t *testing.T) {
 	viper.Reset()
-	viper.Set(conf.AuthorizerType, "does-not-exist")
-	viper.Set(conf.AuthorizerConfig, "")
+	viper.Set(conf.APIAuthzType, "does-not-exist")
+	viper.Set(conf.APIAuthzConfig, "")
 
 	a, err := initAuthorizer(context.Background())
 	require.Error(t, err)
