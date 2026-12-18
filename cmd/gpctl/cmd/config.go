@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/els0r/goProbe/v4/cmd/goProbe/config"
+	"github.com/els0r/goProbe/v4/pkg/api/goprobe/client"
 	"github.com/els0r/goProbe/v4/pkg/capture/capturetypes"
 	"github.com/els0r/goProbe/v4/pkg/types/shellformat"
 	"github.com/spf13/cobra"
@@ -69,10 +70,10 @@ func configEntrypoint(ctx context.Context, cmd *cobra.Command, args []string) er
 		return errors.New("cannot perform both config reload from disk and apply external runtime configuration")
 	}
 	if reload {
-		return reloadConfig(ctx)
+		return reloadConfig(ctx, client)
 	}
 	if file != "" {
-		return updateConfig(ctx, file, silent)
+		return updateConfig(ctx, client, file, silent)
 	}
 
 	ifaces := args
@@ -129,12 +130,7 @@ func configEntrypoint(ctx context.Context, cmd *cobra.Command, args []string) er
 	return nil
 }
 
-func reloadConfig(ctx context.Context) error {
-	client, err := newClient()
-	if err != nil {
-		return err
-	}
-
+func reloadConfig(ctx context.Context, client *client.Client) error {
 	// send update call
 	enabled, updated, disabled, err := client.ReloadConfig(ctx)
 	if err != nil {
@@ -148,12 +144,7 @@ func reloadConfig(ctx context.Context) error {
 	return nil
 }
 
-func updateConfig(ctx context.Context, file string, silent bool) error {
-	client, err := newClient()
-	if err != nil {
-		return err
-	}
-
+func updateConfig(ctx context.Context, client *client.Client, file string, silent bool) error {
 	// get the config from disk
 	gpConfig, err := config.ParseFile(file)
 	if err != nil {
