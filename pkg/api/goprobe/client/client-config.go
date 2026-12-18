@@ -33,6 +33,9 @@ var (
 
 	// ErrEmptyKeyFile denotes a key file that holds no key
 	ErrEmptyKeyFile = errors.New("key file holds no key")
+
+	// ErrMultilineKeyFile denotes a key file that holds more than one line, e.g. a key list
+	ErrMultilineKeyFile = errors.New("key file holds more than one line")
 )
 
 // Validate validates the configuration
@@ -65,7 +68,8 @@ func (cfg *Config) LoadKeyFile() error {
 	return nil
 }
 
-// ReadKeyFile returns the key held in the file at path, with surrounding whitespace trimmed
+// ReadKeyFile returns the key held in the file at path, with surrounding whitespace trimmed.
+// A file holding more than one line is an error
 func ReadKeyFile(path string) (string, error) {
 	b, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
@@ -74,6 +78,9 @@ func ReadKeyFile(path string) (string, error) {
 	key := strings.TrimSpace(string(b))
 	if key == "" {
 		return "", fmt.Errorf("%w: %s", ErrEmptyKeyFile, path)
+	}
+	if strings.ContainsAny(key, "\r\n") {
+		return "", fmt.Errorf("%w: %s", ErrMultilineKeyFile, path)
 	}
 	return key, nil
 }

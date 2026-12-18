@@ -60,6 +60,11 @@ func TestConfig_LoadKeyFile(t *testing.T) {
 			cfg:  func(t *testing.T) Config { return Config{KeyFile: writeKeyFile(t, " \n")} },
 			err:  ErrEmptyKeyFile,
 		},
+		{
+			name: "multiline key file",
+			cfg:  func(t *testing.T) Config { return Config{KeyFile: writeKeyFile(t, testKey+"\n"+testKey+"\n")} },
+			err:  ErrMultilineKeyFile,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

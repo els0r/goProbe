@@ -42,7 +42,7 @@ The file maps each host ID to the client configuration of its sensor:
 | `timeout` | Request timeout |
 | `log` | Log every request |
 
-A `key_file` that is missing, unreadable or empty, or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
+A `key_file` that is missing, unreadable, empty or holds more than one line (such as a sensor key list), or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
 
 An example configuration for the API Client Querier is available under [global-query-api-client-querier-example-config.yaml](../../examples/config/global-query-api-client-querier-example-config.yaml).
 
