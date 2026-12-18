@@ -69,6 +69,9 @@ func New(cfgPath string) (*APIClientQuerier, error) {
 		if cfg == nil {
 			continue
 		}
+		if err := cfg.Validate(); err != nil {
+			return nil, fmt.Errorf("endpoint %s: %w", host, err)
+		}
 		if err := cfg.LoadKeyFile(); err != nil {
 			return nil, fmt.Errorf("endpoint %s: %w", host, err)
 		}

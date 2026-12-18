@@ -34,15 +34,15 @@ The file maps each host ID to the client configuration of its sensor:
 
 | Key | Meaning |
 |-|-|
-| `addr` | Sensor API address (`host:port`, `http://host:port`, `https://host:port` or `unix:/path`). A TLS sensor needs `https://` in `addr` or in `scheme` |
-| `scheme` | `http://` or `https://`, including the `://`; default `http://`. Ignored if `addr` carries a scheme. `scheme: https` is not valid |
+| `addr` | Sensor API address (`host:port`, `http://host:port`, `https://host:port` or `unix:/path`). A TLS sensor needs `https://` in `addr` or `scheme: https` |
+| `scheme` | `http` or `https` (default `http`). Ignored if `addr` carries a scheme |
 | `key` | API key, sent as `Authorization: Bearer <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)). Sent as-is over any transport |
 | `key_file` | File holding the API key; surrounding whitespace is trimmed. Mutually exclusive with `key` |
 | `token` | Bearer token, sent as `Authorization: Bearer <token>` instead of the key. Sent as-is over any transport |
 | `timeout` | Request timeout |
 | `log` | Log every request |
 
-A `key_file` that is missing, unreadable, empty or holds more than one line (such as a sensor key list), or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
+A missing `addr`, a `scheme` other than `http` or `https`, or a `key_file` that is missing, unreadable, empty or holds more than one line (such as a sensor key list), or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
 
 An example configuration for the API Client Querier is available under [global-query-api-client-querier-example-config.yaml](../../examples/config/global-query-api-client-querier-example-config.yaml).
 

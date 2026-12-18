@@ -7,10 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/els0r/goProbe/v4/pkg/api"
 )
 
 // Config specifies the configurable parts of the client
 type Config struct {
+	// Scheme is the URL scheme, http (the default) or https, normalized with
+	// api.NormalizeScheme. A scheme carried by Addr takes precedence
 	Scheme string `json:"scheme" yaml:"scheme"`
 	Addr   string `json:"addr" yaml:"addr"`
 	Key    string `json:"key,omitempty" yaml:"key,omitempty"`
@@ -36,6 +40,9 @@ var (
 
 	// ErrMultilineKeyFile denotes a key file that holds more than one line, e.g. a key list
 	ErrMultilineKeyFile = errors.New("key file holds more than one line")
+
+	// ErrUnsupportedScheme denotes a scheme other than http or https
+	ErrUnsupportedScheme = errors.New("unsupported scheme, use http or https")
 )
 
 // Validate validates the configuration
@@ -46,7 +53,11 @@ func (cfg *Config) Validate() error {
 	if cfg.Key != "" && cfg.KeyFile != "" {
 		return ErrKeyAndKeyFile
 	}
-	return nil
+	switch api.NormalizeScheme(cfg.Scheme) {
+	case "", api.SchemeHTTP, api.SchemeHTTPS:
+		return nil
+	}
+	return fmt.Errorf("%w: %q", ErrUnsupportedScheme, cfg.Scheme)
 }
 
 // LoadKeyFile reads the key from KeyFile into Key and clears KeyFile, so that a loaded Config

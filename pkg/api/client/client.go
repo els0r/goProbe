@@ -8,7 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
@@ -33,6 +33,8 @@ type DefaultClient struct {
 
 	scheme   string
 	hostAddr string
+	// basePath prefixes the path of every request, taken from an address such as host:port/prefix
+	basePath string
 	key      string
 	token    string
 
@@ -96,10 +98,12 @@ func WithBearerToken(token string) Option {
 	}
 }
 
-// WithScheme sets the scheme for client requests. http is the default
+// WithScheme sets the URL scheme for client requests, http (the default) or https. The
+// scheme is normalized with api.NormalizeScheme, so "HTTPS" and "https://" yield https.
+// A scheme carried by the address takes precedence
 func WithScheme(scheme string) Option {
 	return func(c *DefaultClient) {
-		if scheme != "" {
+		if scheme = api.NormalizeScheme(scheme); scheme != "" {
 			c.scheme = scheme
 		}
 	}
@@ -134,7 +138,7 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 			// retry three times before giving up
 			1 * time.Second, 2 * time.Second, 4 * time.Second,
 		},
-		scheme:  "http://",
+		scheme:  api.SchemeHTTP,
 		timeout: defaultRequestTimeout,
 	}
 	for _, opt := range opts {
@@ -152,10 +156,9 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 				return d.DialContext(ctx, unixIdent, unixSocketFile)
 			},
 		}
-		// also make sure to unset the address and modify the scheme so the calls to NewURL
-		// don't append the filename of the unix socket
-		c.hostAddr = ""
-		c.scheme = c.scheme + unixIdent
+		// the transport dials the socket, so requests are addressed to the placeholder host
+		// unix and the socket path stays out of the URL
+		c.hostAddr = unixIdent
 	}
 	if c.baseRT != nil {
 		t = c.baseRT
@@ -167,6 +170,7 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 		c.scheme = scheme
 		c.hostAddr = addr
 	}
+	c.hostAddr, c.basePath, _ = strings.Cut(c.hostAddr, "/")
 
 	c.origin = c.configuredOrigin()
 	c.client = &http.Client{
@@ -329,11 +333,13 @@ func (c *DefaultClient) Modify(_ context.Context, req *httpc.Request) *httpc.Req
 }
 
 // NewURL synthesizes a new URL for a given path depending on how the
-// client was configured.
+// client was configured. p is cleaned and escaped as a path, so query parameters
+// belong on the request.
 //
 // Example:
 //
 //	http://localhost:8145/status
-func (c *DefaultClient) NewURL(path string) string {
-	return c.scheme + filepath.Join(c.hostAddr, path)
+func (c *DefaultClient) NewURL(p string) string {
+	u := url.URL{Scheme: c.scheme, Host: c.hostAddr, Path: path.Join("/", c.basePath, p)}
+	return u.String()
 }

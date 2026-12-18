@@ -43,3 +43,22 @@ func TestNewFromConfig_Authorization(t *testing.T) {
 		})
 	}
 }
+
+func TestNewFromConfig_Scheme(t *testing.T) {
+	tests := []struct {
+		name     string
+		cfg      Config
+		expected string
+	}{
+		{name: "default", cfg: Config{Addr: "sensor:8145"}, expected: "http://sensor:8145/status"},
+		{name: "http", cfg: Config{Addr: "sensor:8145", Scheme: "http"}, expected: "http://sensor:8145/status"},
+		{name: "https", cfg: Config{Addr: "sensor:8145", Scheme: "https"}, expected: "https://sensor:8145/status"},
+		{name: "https with separator", cfg: Config{Addr: "sensor:8145", Scheme: "https://"}, expected: "https://sensor:8145/status"},
+		{name: "scheme in addr", cfg: Config{Addr: "https://sensor:8145", Scheme: "http"}, expected: "https://sensor:8145/status"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, NewFromConfig(&tt.cfg).NewURL("/status"))
+		})
+	}
+}

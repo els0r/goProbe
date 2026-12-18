@@ -81,6 +81,33 @@ func TestConfig_LoadKeyFile(t *testing.T) {
 	}
 }
 
+func TestConfig_Validate_Scheme(t *testing.T) {
+	tests := []struct {
+		name   string
+		scheme string
+		err    error
+	}{
+		{name: "default", scheme: ""},
+		{name: "http", scheme: "http"},
+		{name: "https", scheme: "https"},
+		{name: "https with separator", scheme: "https://"},
+		{name: "upper case", scheme: "HTTPS"},
+		{name: "ftp", scheme: "ftp", err: ErrUnsupportedScheme},
+		{name: "httpss", scheme: "httpss", err: ErrUnsupportedScheme},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{Addr: "sensor:8145", Scheme: tt.scheme}
+			err := cfg.Validate()
+			if tt.err != nil {
+				require.ErrorIs(t, err, tt.err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestConfig_LoadKeyFile_LoadedConfigStaysValid(t *testing.T) {
 	tests := []struct {
 		name  string

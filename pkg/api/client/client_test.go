@@ -142,3 +142,32 @@ func TestDefaultClient_NoCredential_AllowsRemoteHTTP(t *testing.T) {
 	require.Len(t, stub.received, 1)
 	assert.Empty(t, <-stub.received)
 }
+
+func TestDefaultClient_NewURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		addr     string
+		opts     []Option
+		path     string
+		expected string
+	}{
+		{name: "default http", addr: "localhost:8145", path: "/status", expected: "http://localhost:8145/status"},
+		{name: "path without leading slash", addr: "localhost:8145", path: "status", expected: "http://localhost:8145/status"},
+		{name: "scheme https", addr: "sensor:8145", opts: []Option{WithScheme("https")}, path: "/_query", expected: "https://sensor:8145/_query"},
+		{name: "scheme https://", addr: "sensor:8145", opts: []Option{WithScheme("https://")}, path: "/_query", expected: "https://sensor:8145/_query"},
+		{name: "scheme HTTPS", addr: "sensor:8145", opts: []Option{WithScheme("HTTPS")}, path: "/_query", expected: "https://sensor:8145/_query"},
+		{name: "http from addr", addr: "http://h:1", path: "/status", expected: "http://h:1/status"},
+		{name: "https from addr", addr: "https://h:1", path: "/status", expected: "https://h:1/status"},
+		{name: "addr scheme takes precedence", addr: "http://h:1", opts: []Option{WithScheme("https")}, path: "/status", expected: "http://h:1/status"},
+		{name: "IPv6", addr: "[2001:db8::10]:8145", path: "/status", expected: "http://[2001:db8::10]:8145/status"},
+		{name: "addr with path prefix", addr: "https://proxy.example.com/goprobe/", path: "/status", expected: "https://proxy.example.com/goprobe/status"},
+		{name: "unix socket", addr: "unix:/tmp/x.sock", path: "/status", expected: "http://unix/status"},
+		{name: "unix socket path without leading slash", addr: "unix:/tmp/x.sock", path: "status", expected: "http://unix/status"},
+		{name: "unix socket with scheme https", addr: "unix:/tmp/x.sock", opts: []Option{WithScheme("https")}, path: "/status", expected: "https://unix/status"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, NewDefault(tt.addr, tt.opts...).NewURL(tt.path))
+		})
+	}
+}

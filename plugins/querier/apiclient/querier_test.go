@@ -76,3 +76,28 @@ sensor-a:
 		})
 	}
 }
+
+func TestNew_ValidatesEndpoints(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  string
+		err  error
+	}{
+		{name: "scheme https", cfg: "sensor-a:\n  addr: sensor-a.example.com:8145\n  scheme: https\n"},
+		{name: "unsupported scheme", cfg: "sensor-a:\n  addr: sensor-a.example.com:8145\n  scheme: httpss\n", err: client.ErrUnsupportedScheme},
+		{name: "missing addr", cfg: "sensor-a:\n  scheme: https\n", err: client.ErrorEmptyAddress},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "querier.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(tt.cfg), 0o600))
+
+			_, err := New(path)
+			if tt.err != nil {
+				require.ErrorIs(t, err, tt.err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
