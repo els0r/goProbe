@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +11,8 @@ import (
 	gpconf "github.com/els0r/goProbe/v4/cmd/goProbe/config"
 	"github.com/els0r/goProbe/v4/internal/logtest"
 	"github.com/els0r/goProbe/v4/pkg/api"
+	gpapi "github.com/els0r/goProbe/v4/pkg/api/goprobe"
+	gpserver "github.com/els0r/goProbe/v4/pkg/api/goprobe/server"
 	"github.com/els0r/goProbe/v4/pkg/conf"
 	"github.com/els0r/telemetry/logging"
 	"github.com/spf13/viper"
@@ -386,9 +390,8 @@ interfaces:
 	require.Contains(t, cfg.Interfaces, "eth40.1")
 	require.NotContains(t, cfg.Interfaces, "eth40")
 
-	monitor, err := gpconf.NewMonitor(configPath, gpconf.WithInitialConfig(cfg))
+	monitor, err := newConfigMonitor(cfg)
 	require.NoError(t, err)
-	monitor.SetLoader(loadConfig)
 
 	_, _, _, err = monitor.Reload(context.Background(), nil)
 	require.NoError(t, err)
@@ -494,12 +497,81 @@ func TestLoadConfigSucceedsAfterKeysFileRemoved(t *testing.T) {
 	assert.Contains(t, reloaded.Interfaces, "eth0")
 	assert.Equal(t, keysFile, reloaded.API.Authn.KeysFile)
 
-	monitor, err := gpconf.NewMonitor(configPath, gpconf.WithInitialConfig(cfg))
+	monitor, err := newConfigMonitor(cfg)
 	require.NoError(t, err)
-	monitor.SetLoader(loadConfig)
 	_, _, _, err = monitor.Reload(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{fileKey}, cfg.API.Authn.Keys, "startup keys must not change on reload")
+}
+
+// TestStartupConfigSnapshot pins that the startup takes every setting from the configuration
+// PreRunE read and checked. Right after PreRunE, the config file is swapped for one with
+// another listener and interface, no keys and profiling on: neither the monitor nor the API
+// server may pick it up
+func TestStartupConfigSnapshot(t *testing.T) {
+	const (
+		cliKey     = "59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8"
+		fileKey    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		ringBuffer = "    ring_buffer:\n      block_size: 1048576\n      num_blocks: 4\n"
+	)
+
+	viper.Reset()
+
+	tempDir := t.TempDir()
+	keysFile := filepath.Join(tempDir, "api-keys")
+	require.NoError(t, os.WriteFile(keysFile, []byte(fileKey+"\n"), 0o600))
+
+	listenerA := "unix:" + filepath.Join(tempDir, "a.sock")
+	configA := "db:\n  path: /tmp/db\napi:\n  addr: " + listenerA + "\n  authn:\n    keys_file: " + keysFile + "\n" +
+		"interfaces:\n  eth0:\n" + ringBuffer
+	// checked by PreRunE, configB would reject the key passed on the command line
+	configB := "db:\n  path: /tmp/db\napi:\n  addr: unix:" + filepath.Join(tempDir, "b.sock") + "\n  profiling: true\n" +
+		"interfaces:\n  eth1:\n" + ringBuffer
+	configPath := filepath.Join(tempDir, "goprobe.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte(configA), 0o600))
+
+	var (
+		startupCfg *gpconf.Config
+		monitor    *gpconf.Monitor
+		apiServer  *gpserver.Server
+	)
+	rootCmd, err := newRootCmd(func(ctx context.Context, cfg *gpconf.Config) error {
+		if err := os.WriteFile(configPath, []byte(configB), 0o600); err != nil {
+			return err
+		}
+
+		// build the monitor and the API server the way run does
+		m, err := newConfigMonitor(cfg)
+		if err != nil {
+			return err
+		}
+		startupCfg, monitor, apiServer = cfg, m, newAPIServer(ctx, cfg, nil, m, nil)
+		return nil
+	})
+	require.NoError(t, err)
+	rootCmd.SetArgs([]string{"--config=" + configPath, "--" + flagAPIAuthnKeys + "=" + cliKey})
+	require.NoError(t, rootCmd.Execute(), "PreRunE must check the key flag against configA, which has profiling off")
+
+	// the monitor, whose reloads update the capture, starts from the checked configuration
+	require.Same(t, startupCfg, monitor.GetConfig())
+	assert.Contains(t, monitor.GetConfig().Interfaces, "eth0")
+	assert.NotContains(t, monitor.GetConfig().Interfaces, "eth1")
+
+	// the API server listens where configA says, requires its keys and serves no profiling
+	assert.Equal(t, listenerA, startupCfg.API.Addr)
+	assert.False(t, startupCfg.API.Profiling)
+	assert.Equal(t, []string{cliKey, fileKey}, startupCfg.API.Authn.Keys)
+	for _, tt := range []struct {
+		path     string
+		expected int
+	}{
+		{path: gpapi.StatusRoute, expected: http.StatusUnauthorized},
+		{path: "/debug/pprof/cmdline", expected: http.StatusNotFound},
+	} {
+		rec := httptest.NewRecorder()
+		apiServer.API().Adapter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
+		assert.Equal(t, tt.expected, rec.Code, tt.path)
+	}
 }
 
 func TestKeysFlagWithProfiling(t *testing.T) {

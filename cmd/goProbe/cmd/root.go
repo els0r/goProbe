@@ -338,27 +338,22 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	// non-zero exit code.
 	// Issues encountered during capture will be logged to syslog by default
 
-	// Read / parse config file
-	configMonitor, err := gpconf.NewMonitor(viper.GetString(conf.ConfigFile), gpconf.WithInitialConfig(cfg))
+	// cfg is the configuration PreRunE read and validated: everything started here takes its
+	// settings from it. Only the monitor's reloads read the config file again
+	configMonitor, err := newConfigMonitor(cfg)
 	if err != nil {
-		return fmt.Errorf("failed to initialize config file monitor: %w", err)
+		return err
 	}
-	configMonitor.SetLoader(loadConfig)
-	_, _, _, err = configMonitor.Reload(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("failed to initialize config monitor: %w", err)
-	}
-	config := configMonitor.GetConfig()
 
 	logger := logging.FromContext(ctx)
-	logger.Info("loaded configuration", "autodetection.enabled", config.AutoDetection.Enabled)
+	logger.Info("loaded configuration", "autodetection.enabled", cfg.AutoDetection.Enabled)
 
 	// write spec and exit
 	openAPIfile := viper.GetString(flagOpenAPISpecOutfile)
 	if openAPIfile != "" {
 		// skeleton server just for route registration. The keys only decide whether the spec
 		// declares security
-		err := server.GenerateSpec(context.Background(), openAPIfile, gpserver.New("127.0.0.1:8145", config.DB.Path, nil, nil,
+		err := server.GenerateSpec(context.Background(), openAPIfile, gpserver.New("127.0.0.1:8145", cfg.DB.Path, nil, nil,
 			server.WithKeys(cfg.API.Authn.Keys...)))
 		if err != nil {
 			return fmt.Errorf("failed to generate OpenAPI spec: %w", err)
@@ -371,16 +366,16 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	defer stop()
 
 	// Initialize packet logger
-	ifaces := make([]string, len(config.Interfaces))
+	ifaces := make([]string, len(cfg.Interfaces))
 	i := 0
-	for k := range config.Interfaces {
+	for k := range cfg.Interfaces {
 		ifaces[i] = k
 		i++
 	}
 
 	// Create DB directory if it doesn't exist already.
 	// #nosec G301
-	if err := os.MkdirAll(filepath.Clean(config.DB.Path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Clean(cfg.DB.Path), 0755); err != nil {
 		return fmt.Errorf("failed to create database directory: %w", err)
 	}
 
@@ -388,21 +383,21 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	// /metrics endpoint use the same registry.
 	var metricsRegistry *prometheus.Registry
 	var cmOpts []capture.ManagerOption
-	if config.API.Metrics {
+	if cfg.API.Metrics {
 		metricsRegistry = prometheus.NewRegistry()
 		metricsRegistry.MustRegister(prometheus.NewGoCollector())
 		metricsRegistry.MustRegister(prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 
 		var metricsOpts []capture.MetricsOption
 		metricsOpts = append(metricsOpts, capture.WithRegistry(metricsRegistry))
-		if config.API.DisableIfaceMetrics {
+		if cfg.API.DisableIfaceMetrics {
 			metricsOpts = append(metricsOpts, capture.DisableIfaceTracking())
 		}
 		cmOpts = append(cmOpts, capture.WithMetrics(capture.NewMetrics(metricsOpts...)))
 	}
 
 	// None of the initialization steps failed.
-	captureManager, err := capture.InitManager(ctx, config, cmOpts...)
+	captureManager, err := capture.InitManager(ctx, cfg, cmOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize capture manager: %w", err)
 	}
@@ -410,15 +405,13 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	// Initialize constant monitoring / reloading of the config file
 	configMonitor.Start(ctx, captureManager.Update)
 
-	config = configMonitor.GetConfig()
-
 	// It doesn't make sense to monitor zero interfaces
-	if len(config.Interfaces) == 0 && !config.AutoDetection.Enabled {
+	if len(cfg.Interfaces) == 0 && !cfg.AutoDetection.Enabled {
 		return fmt.Errorf("no interfaces have been detected for monitoring")
 	}
 
 	// Limit the number of interfaces
-	if len(config.Interfaces) > capture.MaxIfaces {
+	if len(cfg.Interfaces) > capture.MaxIfaces {
 		return fmt.Errorf("cannot monitor more than %d interfaces", capture.MaxIfaces)
 	}
 
@@ -426,37 +419,12 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	var apiServer *gpserver.Server
 
 	// create server and start listening for requests
-	if config.API.Addr != "" {
-		var apiOptions = []server.Option{
-
-			// Set the release mode of GIN depending on the log level
-			server.WithDebugMode(
-				logging.LevelFromString(viper.GetString(conf.LogLevel)) == logging.LevelDebug,
-			),
-			server.WithProfiling(config.API.Profiling),
-
-			// this line will enable not only HTTP request metrics, but also the default prometheus golang client
-			// metrics for memory, cpu, gc performance, etc.
-			server.WithMetrics(config.API.Metrics, defaultRequestDurationHistogramBins...),
-			server.WithMetricsRegistry(metricsRegistry),
-
-			// enable global query rate limit if provided
-			server.WithQueryRateLimit(config.API.QueryRateLimit.MaxReqPerSecond, config.API.QueryRateLimit.MaxBurst, config.API.QueryRateLimit.MaxConcurrent),
-		}
-		// The keys come from the startup configuration: only initConfig merges the keys file,
-		// the monitor's config is the reload loader's output
-		if keys := cfg.API.Authn.Keys; len(keys) > 0 {
-			apiOptions = append(apiOptions, server.WithKeys(keys...))
-			logger.Info("API requires a key", "keys", len(keys))
-		} else {
-			logger.Warn("API is open: no API keys configured", "hint", "set "+flagAPIAuthnKeysFile+" or "+flagAPIAuthnKeys)
-		}
-
-		apiServer = gpserver.New(config.API.Addr, config.DB.Path, captureManager, configMonitor, apiOptions...)
+	if cfg.API.Addr != "" {
+		apiServer = newAPIServer(ctx, cfg, captureManager, configMonitor, metricsRegistry)
 
 		// serve API
 		go func() {
-			logger.Info("starting API server", "addr", config.API.Addr)
+			logger.Info("starting API server", "addr", cfg.API.Addr)
 			err := apiServer.Serve()
 			if err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Fatalf("failed to spawn goProbe API server: %s", err)
@@ -479,7 +447,7 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	defer cancel()
 
 	// shut down running server resources, forcibly if need be
-	if config.API.Addr != "" && apiServer != nil {
+	if cfg.API.Addr != "" && apiServer != nil {
 		// TODO: Technically this is a race condition (as detected by the race detector) because it accesses the
 		// underlying server being accessed in the (blocking) call to apiServer.Serve() - This is kind of by design
 		// but maybe there are ways to clean it up (not urgent, just a bit "unclean")
@@ -493,4 +461,47 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	logger.Info("graceful shut down completed")
 
 	return nil
+}
+
+// newConfigMonitor returns the monitor of the config file, starting with the startup
+// configuration cfg. It does not read the file: its reloads do, and they apply only the
+// interface configuration, without reading the keys file
+func newConfigMonitor(cfg *gpconf.Config) (*gpconf.Monitor, error) {
+	configMonitor, err := gpconf.NewMonitor(viper.GetString(conf.ConfigFile), gpconf.WithInitialConfig(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize config file monitor: %w", err)
+	}
+	configMonitor.SetLoader(loadConfig)
+	return configMonitor, nil
+}
+
+// newAPIServer returns the API server with every setting, the listener and the keys included,
+// taken from the startup configuration cfg
+func newAPIServer(ctx context.Context, cfg *gpconf.Config, captureManager *capture.Manager, configMonitor *gpconf.Monitor, metricsRegistry *prometheus.Registry) *gpserver.Server {
+	opts := []server.Option{
+
+		// Set the release mode of GIN depending on the log level
+		server.WithDebugMode(
+			logging.LevelFromString(viper.GetString(conf.LogLevel)) == logging.LevelDebug,
+		),
+		server.WithProfiling(cfg.API.Profiling),
+
+		// this line will enable not only HTTP request metrics, but also the default prometheus golang client
+		// metrics for memory, cpu, gc performance, etc.
+		server.WithMetrics(cfg.API.Metrics, defaultRequestDurationHistogramBins...),
+		server.WithMetricsRegistry(metricsRegistry),
+
+		// enable global query rate limit if provided
+		server.WithQueryRateLimit(cfg.API.QueryRateLimit.MaxReqPerSecond, cfg.API.QueryRateLimit.MaxBurst, cfg.API.QueryRateLimit.MaxConcurrent),
+	}
+
+	logger := logging.FromContext(ctx)
+	if keys := cfg.API.Authn.Keys; len(keys) > 0 {
+		opts = append(opts, server.WithKeys(keys...))
+		logger.Info("API requires a key", "keys", len(keys))
+	} else {
+		logger.Warn("API is open: no API keys configured", "hint", "set "+flagAPIAuthnKeysFile+" or "+flagAPIAuthnKeys)
+	}
+
+	return gpserver.New(cfg.API.Addr, cfg.DB.Path, captureManager, configMonitor, opts...)
 }
