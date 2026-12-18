@@ -36,9 +36,13 @@ const (
 	QuerierConfig        = querierKey + ".config"
 	QuerierMaxConcurrent = querierKey + ".max_concurrent"
 
-	authorizerKey    = "authorizer"
-	AuthorizerType   = authorizerKey + ".type"
-	AuthorizerConfig = authorizerKey + ".config"
+	apiKey           = "api"
+	apiAuthnKey      = apiKey + ".authn"
+	APIAuthnKeys     = apiAuthnKey + ".keys"
+	APIAuthnKeysFile = apiAuthnKey + ".keys_file"
+	apiAuthzKey      = apiKey + ".authz"
+	APIAuthzType     = apiAuthzKey + ".type"
+	APIAuthzConfig   = apiAuthzKey + ".config"
 
 	serverKey                 = "server"
 	ServerAddr                = serverKey + ".addr"
@@ -58,9 +62,9 @@ const (
 
 	DefaultHostsQuerierType = "api"
 
-	// DefaultAuthorizerType selects no authorizer: queries run unscoped. The next major
+	// DefaultAPIAuthzType selects no authorizer: queries run unscoped. The next major
 	// version makes unscoped operation opt-in
-	DefaultAuthorizerType = ""
+	DefaultAPIAuthzType = ""
 
 	DefaultServerAddr                = "localhost:8145"
 	DefaultServerShutdownGracePeriod = 30 * time.Second

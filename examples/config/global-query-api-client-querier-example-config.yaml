@@ -3,6 +3,12 @@ hostA:
   timeout: 5s
   log: true
 hostB:
-  addr: "192.168.1.1:8145"
+  addr: "192.0.2.10:8145"
+  # key_file holds the API key hostB's goProbe requires (api.authn.keys / api.authn.keys_file),
+  # sent as "Authorization: Bearer <key>". Use either key or key_file. The key is sent as-is,
+  # so protect the transport where the trust boundary requires it, e.g. with a TLS-terminating
+  # proxy in front of its goProbe:
+  # addr: "https://192.0.2.10:8145"
+  # key_file: /etc/goprobe/keys/client.key
   timeout: 15s
   log: true

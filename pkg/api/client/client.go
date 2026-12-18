@@ -3,13 +3,12 @@ package client
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
@@ -34,13 +33,13 @@ type DefaultClient struct {
 
 	scheme   string
 	hostAddr string
+	// basePath prefixes the path of every request, taken from an address such as host:port/prefix
+	basePath string
 	key      string
 	token    string
 
-	// origin is the origin the credential is bound to. credentialErr is set if the credential
-	// must not be sent to it
-	origin        origin
-	credentialErr error
+	// origin is the origin the credential is bound to
+	origin origin
 
 	name string
 
@@ -66,7 +65,8 @@ func WithRequestTimeout(timeout time.Duration) Option {
 	}
 }
 
-// WithAPIKey sets the API key to be presented to the API server
+// WithAPIKey sets the API key presented to the API server as a Bearer credential
+// (Authorization: Bearer <key>) on every request
 func WithAPIKey(key string) Option {
 	return func(c *DefaultClient) {
 		if key != "" {
@@ -98,10 +98,12 @@ func WithBearerToken(token string) Option {
 	}
 }
 
-// WithScheme sets the scheme for client requests. http is the default
+// WithScheme sets the URL scheme for client requests, http (the default) or https. The
+// scheme is normalized with api.NormalizeScheme, so "HTTPS" and "https://" yield https.
+// A scheme carried by the address takes precedence
 func WithScheme(scheme string) Option {
 	return func(c *DefaultClient) {
-		if scheme != "" {
+		if scheme = api.NormalizeScheme(scheme); scheme != "" {
 			c.scheme = scheme
 		}
 	}
@@ -136,7 +138,7 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 			// retry three times before giving up
 			1 * time.Second, 2 * time.Second, 4 * time.Second,
 		},
-		scheme:  "http://",
+		scheme:  api.SchemeHTTP,
 		timeout: defaultRequestTimeout,
 	}
 	for _, opt := range opts {
@@ -154,10 +156,9 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 				return d.DialContext(ctx, unixIdent, unixSocketFile)
 			},
 		}
-		// also make sure to unset the address and modify the scheme so the calls to NewURL
-		// don't append the filename of the unix socket
-		c.hostAddr = ""
-		c.scheme = c.scheme + unixIdent
+		// the transport dials the socket, so requests are addressed to the placeholder host
+		// unix and the socket path stays out of the URL
+		c.hostAddr = unixIdent
 	}
 	if c.baseRT != nil {
 		t = c.baseRT
@@ -169,9 +170,9 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 		c.scheme = scheme
 		c.hostAddr = addr
 	}
+	c.hostAddr, c.basePath, _ = strings.Cut(c.hostAddr, "/")
 
 	c.origin = c.configuredOrigin()
-	c.credentialErr = c.credentialError(unixSocketFile != "")
 	c.client = &http.Client{
 		CheckRedirect: sameOriginRedirect,
 		// trace propagation is enabled by default
@@ -183,37 +184,9 @@ func NewDefault(addr string, opts ...Option) *DefaultClient {
 			clientName:     c.name,
 			authorization:  c.authorization(),
 			origin:         c.origin,
-			credentialErr:  c.credentialErr,
 		},
 	}
 	return c
-}
-
-// ErrCleartextCredential is returned for requests that would send the client's Bearer token
-// unencrypted to a remote host
-var ErrCleartextCredential = errors.New("refusing to send bearer token in cleartext")
-
-// credentialError returns the error with which requests are refused if the client's Bearer
-// token would be sent in cleartext to a remote origin. Unix sockets and loopback addresses
-// do not leave the host and are exempt
-func (c *DefaultClient) credentialError(unixSocket bool) error {
-	if c.token == "" || unixSocket || c.origin.scheme == "https" || isLoopback(c.origin.host) {
-		return nil
-	}
-	return fmt.Errorf("%w to %s://%s: use an https:// address, a unix socket or a loopback address",
-		ErrCleartextCredential, c.origin.scheme, c.origin.host)
-}
-
-// isLoopback returns whether host (with an optional port) denotes the local host
-func isLoopback(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // maxRedirects is the number of redirects a client follows, as http.Client does by default
@@ -259,7 +232,7 @@ func (c *DefaultClient) authorization() string {
 	case c.token != "":
 		return "Bearer " + c.token
 	case c.key != "":
-		return "digest " + c.key
+		return "Bearer " + c.key
 	}
 	return ""
 }
@@ -275,7 +248,6 @@ type transport struct {
 	clientName     string
 	authorization  string
 	origin         origin
-	credentialErr  error
 }
 
 // RoundTrip implements the http.RoundTripper interface, adding tracing and
@@ -290,13 +262,6 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r.Header.Set(server.RuntimeIDHeaderKey, info.RuntimeID())
 	// the credential is bound to the configured origin
 	if t.authorization != "" && r.Header.Get("Authorization") == "" && originOf(r.URL) == t.origin {
-		if t.credentialErr != nil {
-			// a RoundTripper must close the request body, also on error
-			if r.Body != nil {
-				return nil, errors.Join(t.credentialErr, r.Body.Close())
-			}
-			return nil, t.credentialErr
-		}
 		r.Header.Set("Authorization", t.authorization)
 	}
 
@@ -364,24 +329,17 @@ func (c *DefaultClient) Modify(_ context.Context, req *httpc.Request) *httpc.Req
 	if c.timeout > 0 {
 		req = req.Timeout(c.timeout)
 	}
-	// refuse a request the transport would refuse before it is sent, so that it isn't retried
-	return req.ModifyRequest(c.checkCredential)
-}
-
-// checkCredential returns the error the client's transport refuses r with because of its credential
-func (c *DefaultClient) checkCredential(r *http.Request) error {
-	if c.credentialErr == nil || originOf(r.URL) != c.origin {
-		return nil
-	}
-	return c.credentialErr
+	return req
 }
 
 // NewURL synthesizes a new URL for a given path depending on how the
-// client was configured.
+// client was configured. p is cleaned and escaped as a path, so query parameters
+// belong on the request.
 //
 // Example:
 //
 //	http://localhost:8145/status
-func (c *DefaultClient) NewURL(path string) string {
-	return c.scheme + filepath.Join(c.hostAddr, path)
+func (c *DefaultClient) NewURL(p string) string {
+	u := url.URL{Scheme: c.scheme, Host: c.hostAddr, Path: path.Join("/", c.basePath, p)}
+	return u.String()
 }

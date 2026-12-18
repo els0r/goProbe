@@ -30,6 +30,20 @@ The query server is set up in a way that different query runners can be used to 
 
 Each distributed query runner will rely on specific configuration. In the case of the API client querier, the `global-query` server needs knowledge on how to reach a given host that was specified in the hosts list.
 
+The file maps each host ID to the client configuration of its sensor:
+
+| Key | Meaning |
+|-|-|
+| `addr` | Sensor API address (`host:port`, `http://host:port`, `https://host:port` or `unix:/path`). A TLS sensor needs `https://` in `addr` or `scheme: https` |
+| `scheme` | `http` or `https` (default `http`). Ignored if `addr` carries a scheme |
+| `key` | API key, sent as `Authorization: Bearer <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)). Sent as-is over any transport |
+| `key_file` | File holding the API key; surrounding whitespace is trimmed. Mutually exclusive with `key` |
+| `token` | Bearer token, sent as `Authorization: Bearer <token>` instead of the key. Sent as-is over any transport |
+| `timeout` | Request timeout |
+| `log` | Log every request |
+
+A missing `addr`, a `scheme` other than `http` or `https`, or a `key_file` that is missing, unreadable, empty or holds more than one line (such as a sensor key list), or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
+
 An example configuration for the API Client Querier is available under [global-query-api-client-querier-example-config.yaml](../../examples/config/global-query-api-client-querier-example-config.yaml).
 
 ### Custom Query Runners
@@ -38,7 +52,7 @@ Other queriers plug in through the [contrib mechanism](../../plugins/contrib/REA
 
 ## Configuration
 
-Next to the authorizer keys described below, the configuration file accepts:
+Next to the `api.authn` and `api.authz` keys described below, the configuration file accepts:
 
 | Key                     | Default          | Meaning                                                    |
 |-------------------------|------------------|------------------------------------------------------------|
@@ -53,7 +67,22 @@ Next to the authorizer keys described below, the configuration file accepts:
 | `logging.encoding`      | `logfmt`         | Message encoding format                                    |
 | `logging.destination`   | `""`             | Logging destination file path (empty for stdout)           |
 
-Except for `hosts.resolvers`, every key is also a flag of the same name. The `server.*`, `authorizer.*`, `profiling.enabled` and `openapi.spec-outfile` flags belong to the `server` subcommand and must follow `server` on the command line.
+Except for `hosts.resolvers`, every key is also a flag of the same name. The `server.*`, `api.authn.*`, `api.authz.*`, `profiling.enabled` and `openapi.spec-outfile` flags belong to the `server` subcommand and must follow `server` on the command line.
+
+## Authentication
+
+Authentication is opt-in. `global-query` requires an API key if one is configured:
+
+| Key                   | Flag                    | Environment           | Meaning                                                                 |
+|-----------------------|-------------------------|-----------------------|-------------------------------------------------------------------------|
+| `api.authn.keys`      | `--api.authn.keys`      | `API_AUTHN_KEYS`      | List of keys                                                            |
+| `api.authn.keys_file` | `--api.authn.keys_file` | `API_AUTHN_KEYS_FILE` | File with one key per line; blank lines and `#` comments are skipped. Its keys are added to `api.authn.keys` |
+
+With at least one key, every operation except `/-/health`, `/-/ready` and `/-/info` needs one as `Authorization: Bearer <key>`, or the API answers `401`. The key rules (length, file handling, the `--api.authn.keys` refusal with profiling enabled) are those of the [goProbe API keys](../goProbe/README.md#api-keys).
+
+If both authn keys and an authorizer are set, `Authorization: Bearer` must carry a configured key, so the authorizer takes its identity from elsewhere: the `header` authorizer reads a gateway-set header.
+
+The OpenAPI spec declares security only if authn or authz is configured. `--openapi.spec-outfile` writes the spec of the given configuration.
 
 ## Authorization
 
@@ -61,24 +90,29 @@ Except for `hosts.resolvers`, every key is also a flag of the same name. The `se
 
 | Key                 | Flag                  | Default | Meaning                                                   |
 |---------------------|-----------------------|---------|-----------------------------------------------------------|
-| `authorizer.type`   | `--authorizer.type`   | `""`    | Name of the registered authorizer plugin. Empty: none     |
-| `authorizer.config` | `--authorizer.config` | `""`    | Path to the authorizer's configuration file, if it needs one |
+| `api.authz.type`    | `--api.authz.type`    | `""`    | Name of the registered authorizer plugin. Empty: none     |
+| `api.authz.config`  | `--api.authz.config`  | `""`    | Path to the authorizer's configuration file, if it needs one |
 
 ```yaml
-authorizer:
-  type: my-authorizer
-  config: ./my-authorizer.yaml
+api:
+  authz:
+    type: my-authorizer
+    config: ./my-authorizer.yaml
 ```
 
-With an authorizer configured, each request to `/_query` and `/_query/sse` is turned into a **scope** before fan-out: host IDs outside the scope are dropped silently, a request whose every host lies outside the scope is answered with `403`, a request without a valid credential with `401`. Any other authorizer or scope-filter failure, including an unreachable provider, is answered with `503`: authorization never fails open. The vocabulary (host ID, principal, scope) is defined in [CONTEXT.md](../../CONTEXT.md), the design in [ADR 0003](../../docs/adr/0003-global-query-scopes-queries-by-host-id-before-fan-out.md).
+With an authorizer configured, each request to `/_query`, `/_query/sse` and `/_query/validate` is turned into a **scope**, and a query is narrowed to it before fan-out: host IDs outside the scope are dropped silently, a query whose every host lies outside the scope is answered with `403`, a request without a valid credential with `401`. Validation runs no query, so the scope does not narrow it, and it does not count against the query rate limit. Any other authorizer or scope-filter failure, including an unreachable provider, is answered with `503`: authorization never fails open. The vocabulary (host ID, principal, scope) is defined in [CONTEXT.md](../../CONTEXT.md), the design in [ADR 0003](../../docs/adr/0003-global-query-scopes-queries-by-host-id-before-fan-out.md).
 
 **No authorizer (the default).** Queries run as **unscoped queries**: every caller reaches every host. The server warns once at startup. This default flips to fail-closed with the next major version, where unscoped operation becomes an explicit opt-in.
 
 **Unknown type.** A type that is not registered fails startup with an error naming it, so a typo cannot silently leave queries unscoped.
 
+**`authorizer.*` settings.** `authorizer.type` and `authorizer.config`, in the config file or as `AUTHORIZER_TYPE` / `AUTHORIZER_CONFIG`, fail startup, also next to `api.authz` settings. The error names the `api.authz` setting to rename each to, so a configuration that asks for an authorizer never runs queries unscoped.
+
 **Audit trail.** From the point of authorization on, every log line of a request carries the **principal** as the `principal` field. A scoped query logs at `info` how many host IDs were requested and how many remained after narrowing (`requested`, `remaining`); the dropped host IDs themselves appear at `debug` only, so routine logs do not carry other principals' host names. For the same reason the query arguments of a scoped query are logged with `query_hosts` redacted: the host list as the caller requested it may name hosts outside the scope. The span attributes of a scoped query redact it likewise. A rejected request produces one `warn` line with the authorizer's reason, which is never returned to the caller. The per-request access-log line is written before authorization and does not carry the principal; with tracing enabled, the trace ID joins it to the audit lines, and the host-list span carries the principal as an attribute, also when resolving the host list fails.
 
-**Sensors remain unauthenticated.** Only `global-query` is scoped. A `goProbe` sensor still answers anyone who can reach its API, so the path between `global-query` and the sensors must stay private: it must not be reachable by the callers of `global-query`.
+**Sensors are not scoped.** Only `global-query` is scoped. A `goProbe` sensor answers every caller that presents one of its [API keys](../goProbe/README.md#api-keys), and every caller if it has none, so the path between `global-query` and the sensors must stay private: it must not be reachable by the callers of `global-query`.
+
+**OpenAPI spec.** With an authorizer or authn keys configured, the spec declares the `bearer` security scheme (`Authorization: Bearer <token>`) for every operation except `/-/health`, `/-/ready` and `/-/info`, so `/docs` offers "Authorize". The authorizer checks the credential on `/_query`, `/_query/sse` and `/_query/validate`.
 
 One authorizer ships in-tree, `header`, described below. Out-of-tree authorizers register through the [contrib mechanism](../../plugins/contrib/README.md), which also documents the contract for plugin authors.
 
@@ -89,9 +123,10 @@ The `header` authorizer reads the **scope** from a request header set by a trust
 > **Warning: the `header` authorizer is exactly as safe as the network path in front of it.** It trusts the scope header unconditionally. The gateway must **replace** the scope and principal headers on **every** path a client can reach, never append to them, and no proxy between the gateway and `global-query` may fold repeated headers into one value. If a client can reach `global-query` directly, or through any path that passes its headers through, that client can grant itself any scope. The authorizer refuses to start until the config acknowledges this with `trusted: true`.
 
 ```yaml
-authorizer:
-  type: header
-  config: ./examples/config/global-query-header-authorizer-example-config.yaml
+api:
+  authz:
+    type: header
+    config: ./examples/config/global-query-header-authorizer-example-config.yaml
 ```
 
 Config file (see the [example](../../examples/config/global-query-header-authorizer-example-config.yaml)):
@@ -103,6 +138,9 @@ Config file (see the [example](../../examples/config/global-query-header-authori
 | `principal_header` | `X-GoProbe-Principal`     | Header carrying the **principal**, audit only. `unknown` when absent, empty or sent more than once |
 
 Rules:
+
+- The authorizer runs on `/_query`, `/_query/sse` and `/_query/validate` (GET and POST). The gateway must set the scope header on all of them: without it, `/_query/validate` is answered with `403` and goquery-ui stops before it runs the query.
+- goquery-ui sends no `Authorization` header. With `api.authn` keys configured, an authenticating gateway in front of `global-query` must supply the key as `Authorization: Bearer <key>` on `/_query/validate`, `/_query` and `/_query/sse`, or those requests are answered with `401`, also with the scope header set.
 
 - The scope header holds a comma-separated list of host IDs. Each is trimmed, duplicates are dropped, and host IDs are matched exactly. There is no wildcard: a literal `*` is an ordinary host ID that matches nothing.
 - A missing scope header, an empty one (also one holding only whitespace and commas), or one arriving **more than once** is answered with `403`. The repetition rule catches a gateway that appends a second header line instead of replacing the client's; it is a safety net, not a substitute for the gateway replacing the header. It cannot catch an intermediate proxy that folds repeated headers into one comma-joined value (RFC 9110 allows combining list-valued headers, and some gateways do it): a client-sent value folded into the gateway's arrives as a single header and passes. Hence the gateway must **replace**, never append, and no proxy between gateway and `global-query` may fold headers. The authorizer never answers `401`: it does not authenticate.

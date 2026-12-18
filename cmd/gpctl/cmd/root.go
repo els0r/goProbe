@@ -7,10 +7,13 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/els0r/goProbe/v4/cmd/gpctl/pkg/conf"
 	"github.com/els0r/goProbe/v4/pkg/api"
+	apiclient "github.com/els0r/goProbe/v4/pkg/api/client"
+	"github.com/els0r/goProbe/v4/pkg/api/goprobe/client"
 	"github.com/els0r/goProbe/v4/pkg/version"
 	"github.com/els0r/telemetry/logging"
 	"github.com/spf13/cobra"
@@ -54,6 +57,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", defaultCfgFile, "config file")
 
 	rootCmd.PersistentFlags().StringP(conf.GoProbeServerAddr, "s", "", "server address of goProbe API")
+	rootCmd.PersistentFlags().String(conf.GoProbeServerKeyFile, "", "file holding the API key presented to the goProbe API")
 	rootCmd.PersistentFlags().DurationP(conf.RequestTimeout, "t", defaultRequestTimeout, "request timeout / deadline for goProbe API")
 
 	_ = viper.BindPFlags(rootCmd.PersistentFlags())
@@ -111,11 +115,31 @@ func verifyArgs(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	_, _, err := net.SplitHostPort(serverAddr)
-	if err != nil {
+	// accept an http:// or https:// prefix; any other scheme stays part of hostPort
+	_, hostPort := api.ExtractSchemeAddr(serverAddr)
+	if strings.Contains(hostPort, "://") {
+		return fmt.Errorf("%s: %w: %q", conf.GoProbeServerAddr, errUnsupportedScheme, serverAddr)
+	}
+	if _, _, err := net.SplitHostPort(hostPort); err != nil {
 		return fmt.Errorf("%s: %w", conf.GoProbeServerAddr, err)
 	}
 	return nil
+}
+
+// errUnsupportedScheme denotes a server address with a scheme other than http or https
+var errUnsupportedScheme = errors.New("unsupported scheme, use http:// or https://")
+
+// newClient creates a client for the goProbe API that presents the key from the configured
+// key file, if any
+func newClient() (*client.Client, error) {
+	cfg := &client.Config{
+		Addr:    viper.GetString(conf.GoProbeServerAddr),
+		KeyFile: viper.GetString(conf.GoProbeServerKeyFile),
+	}
+	if err := cfg.LoadKeyFile(); err != nil {
+		return nil, fmt.Errorf("%s: %w", conf.GoProbeServerKeyFile, err)
+	}
+	return client.New(cfg.Addr, apiclient.WithAPIKey(cfg.Key)), nil
 }
 
 func rootEntrypoint(_ *cobra.Command, _ []string) error {

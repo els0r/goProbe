@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -205,14 +206,15 @@ func TestClients_WithTransport_ForwardsTokenFromRequestContext(t *testing.T) {
 }
 
 // TestClients_SendIdenticalHeaders pins that the streaming route carries the same runtime ID
-// and credential as the synchronous one, including the legacy digest key
+// and credential as the synchronous one, including an API key, which is sent as a Bearer
+// credential
 func TestClients_SendIdenticalHeaders(t *testing.T) {
 	addr, received := startScopedServer(t)
 
 	for name, newRunner := range runners {
 		t.Run(name, func(t *testing.T) {
 			_, err := runQuery(context.Background(), newRunner(addr, client.WithAPIKey("legacy")))
-			require.Error(t, err, "a digest key is not a Bearer credential")
+			require.Error(t, err, "the authorizer does not know the key")
 
 			// the proxy records the headers before it responds, so they are present once the
 			// query returned; if the client failed before sending, fail instead of blocking
@@ -222,7 +224,7 @@ func TestClients_SendIdenticalHeaders(t *testing.T) {
 			default:
 				t.Fatal("server received no request")
 			}
-			assert.Equal(t, "digest legacy", headers.Get("Authorization"))
+			assert.Equal(t, "Bearer legacy", headers.Get("Authorization"))
 			assert.Equal(t, info.RuntimeID(), headers.Get(server.RuntimeIDHeaderKey))
 		})
 	}
@@ -236,13 +238,41 @@ func TestNewSSEFromConfig_Token_AuthenticatesScopedQueries(t *testing.T) {
 	require.NoError(t, err, "the token takes precedence over the key")
 }
 
-func TestClients_BearerToken_RefusesCleartextToRemoteHost(t *testing.T) {
-	for name, newRunner := range runners {
-		t.Run(name, func(t *testing.T) {
-			start := time.Now()
-			_, err := runQuery(context.Background(), newRunner("query.example.com:8146", client.WithBearerToken(validToken)))
-			require.ErrorIs(t, err, client.ErrCleartextCredential)
-			assert.Less(t, time.Since(start), time.Second, "a refused request must not be retried")
-		})
+func TestClients_Credential_SentToRemoteHTTPHost(t *testing.T) {
+	credentials := map[string]struct {
+		opt  client.Option
+		want string
+	}{
+		"bearer token": {client.WithBearerToken(validToken), "Bearer " + validToken},
+		"API key":      {client.WithAPIKey("legacy"), "Bearer legacy"},
 	}
+	for credName, credential := range credentials {
+		for name, newRunner := range runners {
+			t.Run(credName+"/"+name, func(t *testing.T) {
+				rt := &authRecorder{}
+				// the request is answered by the recorder, so the response is not a valid query result
+				_, _ = runQuery(context.Background(), newRunner("query.example.com:8146", credential.opt, client.WithTransport(rt)))
+				assert.Equal(t, credential.want, rt.lastAuthorization())
+			})
+		}
+	}
+}
+
+// authRecorder answers every request with 401 without dialing and records its Authorization header
+type authRecorder struct {
+	mu   sync.Mutex
+	auth string
+}
+
+func (a *authRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
+	a.mu.Lock()
+	a.auth = r.Header.Get("Authorization")
+	a.mu.Unlock()
+	return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+}
+
+func (a *authRecorder) lastAuthorization() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.auth
 }

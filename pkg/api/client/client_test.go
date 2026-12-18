@@ -54,7 +54,7 @@ func TestDefaultClient_CrossOriginRedirect_SendsNoCredential(t *testing.T) {
 		opt  Option
 	}{
 		{"bearer token", WithBearerToken("s3cr3t")},
-		{"digest key", WithAPIKey("legacy")},
+		{"API key", WithAPIKey("legacy")},
 		{"custom transport", WithTransport(headerTransport{})},
 	}
 	for _, tt := range tests {
@@ -102,34 +102,72 @@ func (s stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
 }
 
-func TestDefaultClient_BearerToken_RequiresProtectedConnection(t *testing.T) {
-	tests := []struct {
-		name      string
-		addr      string
-		opt       Option
-		expectErr bool
+func TestDefaultClient_Credential_SentToAnyOrigin(t *testing.T) {
+	credentials := []struct {
+		name string
+		opt  Option
+		want string
 	}{
-		{name: "bare host:port defaults to http", addr: "query.example.com:8146", opt: WithBearerToken("s3cr3t"), expectErr: true},
-		{name: "remote http", addr: "http://query.example.com:8146", opt: WithBearerToken("s3cr3t"), expectErr: true},
-		{name: "remote https", addr: "https://query.example.com:8146", opt: WithBearerToken("s3cr3t")},
-		{name: "unix socket", addr: "unix:/run/global-query.sock", opt: WithBearerToken("s3cr3t")},
-		{name: "loopback IPv4", addr: "http://127.0.0.1:8146", opt: WithBearerToken("s3cr3t")},
-		{name: "loopback IPv6", addr: "http://[::1]:8146", opt: WithBearerToken("s3cr3t")},
-		{name: "localhost", addr: "localhost:8146", opt: WithBearerToken("s3cr3t")},
-		{name: "legacy digest key over remote http", addr: "http://query.example.com:8146", opt: WithAPIKey("legacy")},
-		{name: "no credential over remote http", addr: "http://query.example.com:8146", opt: WithName("test")},
+		{"bearer token", WithBearerToken("s3cr3t"), "Bearer s3cr3t"},
+		{"API key", WithAPIKey("0123456789abcdef0123456789abcdef"), "Bearer 0123456789abcdef0123456789abcdef"},
+	}
+	tests := []struct {
+		name string
+		addr string
+	}{
+		{name: "bare host:port defaults to http", addr: "query.example.com:8146"},
+		{name: "remote http", addr: "http://query.example.com:8146"},
+		{name: "remote http IP", addr: "http://192.0.2.10:8145"},
+		{name: "remote https", addr: "https://query.example.com:8146"},
+		{name: "unix socket", addr: "unix:/run/global-query.sock"},
+		{name: "loopback IPv4", addr: "http://127.0.0.1:8146"},
+		{name: "loopback IPv6", addr: "http://[::1]:8146"},
+		{name: "localhost", addr: "localhost:8146"},
+	}
+	for _, cred := range credentials {
+		for _, tt := range tests {
+			t.Run(cred.name+"/"+tt.name, func(t *testing.T) {
+				stub := stubTransport{received: make(chan string, 1)}
+				require.NoError(t, get(t, NewDefault(tt.addr, cred.opt, WithTransport(stub))))
+				require.Len(t, stub.received, 1)
+				assert.Equal(t, cred.want, <-stub.received)
+			})
+		}
+	}
+}
+
+func TestDefaultClient_NoCredential_AllowsRemoteHTTP(t *testing.T) {
+	stub := stubTransport{received: make(chan string, 1)}
+	require.NoError(t, get(t, NewDefault("http://query.example.com:8146", WithTransport(stub))))
+	require.Len(t, stub.received, 1)
+	assert.Empty(t, <-stub.received)
+}
+
+func TestDefaultClient_NewURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		addr     string
+		opts     []Option
+		path     string
+		expected string
+	}{
+		{name: "default http", addr: "localhost:8145", path: "/status", expected: "http://localhost:8145/status"},
+		{name: "path without leading slash", addr: "localhost:8145", path: "status", expected: "http://localhost:8145/status"},
+		{name: "scheme https", addr: "sensor:8145", opts: []Option{WithScheme("https")}, path: "/_query", expected: "https://sensor:8145/_query"},
+		{name: "scheme https://", addr: "sensor:8145", opts: []Option{WithScheme("https://")}, path: "/_query", expected: "https://sensor:8145/_query"},
+		{name: "scheme HTTPS", addr: "sensor:8145", opts: []Option{WithScheme("HTTPS")}, path: "/_query", expected: "https://sensor:8145/_query"},
+		{name: "http from addr", addr: "http://h:1", path: "/status", expected: "http://h:1/status"},
+		{name: "https from addr", addr: "https://h:1", path: "/status", expected: "https://h:1/status"},
+		{name: "addr scheme takes precedence", addr: "http://h:1", opts: []Option{WithScheme("https")}, path: "/status", expected: "http://h:1/status"},
+		{name: "IPv6", addr: "[2001:db8::10]:8145", path: "/status", expected: "http://[2001:db8::10]:8145/status"},
+		{name: "addr with path prefix", addr: "https://proxy.example.com/goprobe/", path: "/status", expected: "https://proxy.example.com/goprobe/status"},
+		{name: "unix socket", addr: "unix:/tmp/x.sock", path: "/status", expected: "http://unix/status"},
+		{name: "unix socket path without leading slash", addr: "unix:/tmp/x.sock", path: "status", expected: "http://unix/status"},
+		{name: "unix socket with scheme https", addr: "unix:/tmp/x.sock", opts: []Option{WithScheme("https")}, path: "/status", expected: "https://unix/status"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stub := stubTransport{received: make(chan string, 1)}
-			err := get(t, NewDefault(tt.addr, tt.opt, WithTransport(stub)))
-			if tt.expectErr {
-				require.ErrorIs(t, err, ErrCleartextCredential)
-				assert.Empty(t, stub.received, "request was sent")
-				return
-			}
-			require.NoError(t, err)
-			assert.Len(t, stub.received, 1)
+			assert.Equal(t, tt.expected, NewDefault(tt.addr, tt.opts...).NewURL(tt.path))
 		})
 	}
 }

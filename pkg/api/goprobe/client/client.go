@@ -4,6 +4,7 @@ package client
 import (
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/els0r/goProbe/v4/pkg/api/client"
@@ -28,6 +29,10 @@ func NewFromReader(r io.Reader) (*Client, error) {
 		return nil, err
 	}
 	err = cfg.Validate()
+	if err != nil {
+		return nil, err
+	}
+	err = cfg.LoadKeyFile()
 	if err != nil {
 		return nil, err
 	}
@@ -74,9 +79,9 @@ func NewFromConfigFile(path string) (*Client, error) {
 	return NewFromReader(f)
 }
 
-func addIfaceToPath(path string, ifaces ...string) string {
+func addIfaceToPath(route string, ifaces ...string) string {
 	if len(ifaces) == 1 {
-		path = filepath.Join(path, ifaces[0])
+		route = path.Join(route, ifaces[0])
 	}
-	return path
+	return route
 }

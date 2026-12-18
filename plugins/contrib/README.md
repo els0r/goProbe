@@ -12,7 +12,7 @@ This module side-effect imports `github.com/els0r/goProbe-contrib` when the `gop
 |------------|----------------------------------------------|--------------------------------------|
 | querier    | `plugins.RegisterQuerier(name, initFn)`      | `querier.type` / `querier.config`    |
 | resolver   | `plugins.RegisterResolver(name, initFn)`     | `hosts.resolver.type` / `.config`    |
-| authorizer | `plugins.RegisterAuthorizer(name, initFn)`   | `authorizer.type` / `authorizer.config` |
+| authorizer | `plugins.RegisterAuthorizer(name, initFn)`   | `api.authz.type` / `api.authz.config` |
 
 Registering a name twice panics at startup. Every `initFn` takes a `context.Context` and the path of the plugin's config file (empty when none was configured) and returns the plugin instance or an error, which fails startup.
 
@@ -41,7 +41,7 @@ func init() {
 
 ### Contract
 
-- `Authorize(ctx, req) (authz.Scope, error)` is called once per request to the two query routes, before the rate limiter. It sees a read-only view of the request (headers, TLS connection state, remote address), never the body.
+- `Authorize(ctx, req) (authz.Scope, error)` is called once per request to the query routes (`/_query`, `/_query/sse`, `/_query/validate`), before the rate limiter. It sees a read-only view of the request (headers, TLS connection state, remote address), never the body.
 - Return `authz.ErrUnauthenticated` when the request carries no valid credential (answered with `401`), `authz.ErrForbidden` when the caller may not query at all (`403`). Both may be wrapped with `%w`; they are matched with `errors.Is`. Any other error, including an unreachable provider, is answered with `503`: authorization never fails open. The error you return is logged, never shown to the caller.
 - A `Scope` exposes `Principal()` and `Filter(ctx, hostIDs)`. `Filter` may only narrow: returning a host ID it was not given is treated as an authorizer failure. A scope that keeps no host of a query is answered with `403`.
 - Authorization is by **host ID**, the operator-chosen identifier under which `global-query` knows a sensor. The hostname a sensor reports about itself is never an input.
