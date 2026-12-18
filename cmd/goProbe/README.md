@@ -58,9 +58,9 @@ The API is able to bind on UNIX sockets.
 
 ### API keys
 
-By default no key is configured and the API is open: every route answers without a credential, and goProbe logs a warning at startup.
+Authentication is opt-in. Without `api.authn` keys the API is open: every route answers without a credential, and the [OpenAPI spec](#documentation) declares no security.
 
-With at least one key configured, every operation the [OpenAPI spec](#documentation) secures needs one of the keys as `Authorization: Bearer <key>`, or the API answers `401` with `WWW-Authenticate: Bearer`. That covers the query, status and config routes. `Authorization: digest <key>` is accepted as well; the spec does not declare it. These routes stay open:
+With at least one key configured, every operation except health, ready and info needs one of the keys as `Authorization: Bearer <key>`, or the API answers `401` with `WWW-Authenticate: Bearer`. That covers the query, status and config routes, and the spec declares the `bearer` scheme for them. `Authorization: digest <key>` is accepted as well; the spec does not declare it. These routes stay open:
 
 - `/-/health`, `/-/ready` and `/-/info`, which the spec declares with `security: []`.
 - The OpenAPI documentation: `/openapi.yaml`, `/openapi.json`, `/docs` and `/schemas`.
@@ -68,19 +68,24 @@ With at least one key configured, every operation the [OpenAPI spec](#documentat
 
 | Key | Meaning |
 |-|-|
-| `api.keys` | List of keys |
-| `api.keys_file` | File with one key per line; blank lines and lines starting with `#` are skipped. Its keys are added to `api.keys` |
+| Key | Flag | Environment | Meaning |
+|-|-|-|-|
+| `api.authn.keys` | `--api.authn.keys` | `API_AUTHN_KEYS` | List of keys |
+| `api.authn.keys_file` | `--api.authn.keys_file` | `API_AUTHN_KEYS_FILE` | File with one key per line; blank lines and lines starting with `#` are skipped. Its keys are added to `api.authn.keys` |
+
+A legacy `api.keys` / `--api.keys` (or `API_KEYS`) is not enforced and logs a warning at startup: move the keys to `api.authn`.
 
 A key must be at least 32 characters long, e.g. `openssl rand -hex 32`. A `keys_file` that is missing, unreadable or holds no key stops goProbe at startup. Keys are read at startup; restart goProbe to apply a changed key file.
 
-With `api.profiling` enabled, goProbe refuses to start if keys are passed with the `--api.keys` flag: `/debug/pprof/cmdline` serves the command line. Pass them with `--api.keys_file`, `API_KEYS` or the configuration file.
+With `api.profiling` enabled, goProbe refuses to start if keys are passed with the `--api.authn.keys` flag: `/debug/pprof/cmdline` serves the command line. Pass them with `--api.authn.keys_file`, `API_AUTHN_KEYS` or the configuration file.
 
-Keep keys out of the configuration file and the environment by pointing `api.keys_file` (or `API_KEYS_FILE`) at a file readable only by goProbe's user:
+Keep keys out of the configuration file and the environment by pointing `api.authn.keys_file` (or `API_AUTHN_KEYS_FILE`) at a file readable only by goProbe's user:
 
 ```yaml
 api:
   addr: 192.0.2.10:8145
-  keys_file: /etc/goprobe/keys/api-keys
+  authn:
+    keys_file: /etc/goprobe/keys/api-keys
 ```
 
 ```

@@ -12,7 +12,7 @@ This module side-effect imports `github.com/els0r/goProbe-contrib` when the `gop
 |------------|----------------------------------------------|--------------------------------------|
 | querier    | `plugins.RegisterQuerier(name, initFn)`      | `querier.type` / `querier.config`    |
 | resolver   | `plugins.RegisterResolver(name, initFn)`     | `hosts.resolver.type` / `.config`    |
-| authorizer | `plugins.RegisterAuthorizer(name, initFn)`   | `authorizer.type` / `authorizer.config` |
+| authorizer | `plugins.RegisterAuthorizer(name, initFn)`   | `api.authz.type` / `api.authz.config` |
 
 Registering a name twice panics at startup. Every `initFn` takes a `context.Context` and the path of the plugin's config file (empty when none was configured) and returns the plugin instance or an error, which fails startup.
 

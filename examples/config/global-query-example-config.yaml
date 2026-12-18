@@ -8,12 +8,18 @@ querier:
   type: api
   max_concurrent: 64 # currently not consumed by the api querier
   config: ./examples/config/global-query-api-client-querier-example-config.yaml
-# authorizer scoping queries to the host IDs a caller may see. Empty / absent: queries run
-# unscoped (the server warns once at startup; becomes opt-in with the next major version).
-# The in-tree "header" authorizer reads the scope from a header set by a trusted gateway, see
+# api configures authentication and authorization; both are opt-in.
+# authn requires an API key ("Authorization: Bearer <key>") on every operation except
+# /-/health, /-/ready and /-/info. Absent: the API is open.
+# authz scopes queries to the host IDs a caller may see. Absent: queries run unscoped (the
+# server warns once at startup; becomes opt-in with the next major version). The in-tree
+# "header" authorizer reads the scope from a header set by a trusted gateway, see
 # ./examples/config/global-query-header-authorizer-example-config.yaml
-# authorizer:
-#   type: header
-#   config: ./examples/config/global-query-header-authorizer-example-config.yaml
+# api:
+#   authn:
+#     keys_file: /etc/global-query/keys/api-keys
+#   authz:
+#     type: header
+#     config: ./examples/config/global-query-header-authorizer-example-config.yaml
 server:
   addr: localhost:8146

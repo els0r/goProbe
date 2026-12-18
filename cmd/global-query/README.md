@@ -52,7 +52,7 @@ Other queriers plug in through the [contrib mechanism](../../plugins/contrib/REA
 
 ## Configuration
 
-Next to the authorizer keys described below, the configuration file accepts:
+Next to the `api.authn` and `api.authz` keys described below, the configuration file accepts:
 
 | Key                     | Default          | Meaning                                                    |
 |-------------------------|------------------|------------------------------------------------------------|
@@ -67,7 +67,22 @@ Next to the authorizer keys described below, the configuration file accepts:
 | `logging.encoding`      | `logfmt`         | Message encoding format                                    |
 | `logging.destination`   | `""`             | Logging destination file path (empty for stdout)           |
 
-Except for `hosts.resolvers`, every key is also a flag of the same name. The `server.*`, `authorizer.*`, `profiling.enabled` and `openapi.spec-outfile` flags belong to the `server` subcommand and must follow `server` on the command line.
+Except for `hosts.resolvers`, every key is also a flag of the same name. The `server.*`, `api.authn.*`, `api.authz.*`, `profiling.enabled` and `openapi.spec-outfile` flags belong to the `server` subcommand and must follow `server` on the command line.
+
+## Authentication
+
+Authentication is opt-in. `global-query` requires an API key if one is configured:
+
+| Key                   | Flag                    | Environment           | Meaning                                                                 |
+|-----------------------|-------------------------|-----------------------|-------------------------------------------------------------------------|
+| `api.authn.keys`      | `--api.authn.keys`      | `API_AUTHN_KEYS`      | List of keys                                                            |
+| `api.authn.keys_file` | `--api.authn.keys_file` | `API_AUTHN_KEYS_FILE` | File with one key per line; blank lines and `#` comments are skipped. Its keys are added to `api.authn.keys` |
+
+With at least one key, every operation except `/-/health`, `/-/ready` and `/-/info` needs one as `Authorization: Bearer <key>`, or the API answers `401`. The key rules (length, file handling, the `--api.authn.keys` refusal with profiling enabled) are those of the [goProbe API keys](../goProbe/README.md#api-keys).
+
+If both authn keys and an authorizer are set, `Authorization: Bearer` must carry a configured key, so the authorizer takes its identity from elsewhere: the `header` authorizer reads a gateway-set header.
+
+The OpenAPI spec declares security only if authn or authz is configured. `--openapi.spec-outfile` writes the spec of the given configuration.
 
 ## Authorization
 
@@ -75,13 +90,14 @@ Except for `hosts.resolvers`, every key is also a flag of the same name. The `se
 
 | Key                 | Flag                  | Default | Meaning                                                   |
 |---------------------|-----------------------|---------|-----------------------------------------------------------|
-| `authorizer.type`   | `--authorizer.type`   | `""`    | Name of the registered authorizer plugin. Empty: none     |
-| `authorizer.config` | `--authorizer.config` | `""`    | Path to the authorizer's configuration file, if it needs one |
+| `api.authz.type`    | `--api.authz.type`    | `""`    | Name of the registered authorizer plugin. Empty: none     |
+| `api.authz.config`  | `--api.authz.config`  | `""`    | Path to the authorizer's configuration file, if it needs one |
 
 ```yaml
-authorizer:
-  type: my-authorizer
-  config: ./my-authorizer.yaml
+api:
+  authz:
+    type: my-authorizer
+    config: ./my-authorizer.yaml
 ```
 
 With an authorizer configured, each request to `/_query`, `/_query/sse` and `/_query/validate` is turned into a **scope**, and a query is narrowed to it before fan-out: host IDs outside the scope are dropped silently, a query whose every host lies outside the scope is answered with `403`, a request without a valid credential with `401`. Validation runs no query, so the scope does not narrow it, and it does not count against the query rate limit. Any other authorizer or scope-filter failure, including an unreachable provider, is answered with `503`: authorization never fails open. The vocabulary (host ID, principal, scope) is defined in [CONTEXT.md](../../CONTEXT.md), the design in [ADR 0003](../../docs/adr/0003-global-query-scopes-queries-by-host-id-before-fan-out.md).
@@ -94,7 +110,7 @@ With an authorizer configured, each request to `/_query`, `/_query/sse` and `/_q
 
 **Sensors are not scoped.** Only `global-query` is scoped. A `goProbe` sensor answers every caller that presents one of its [API keys](../goProbe/README.md#api-keys), and every caller if it has none, so the path between `global-query` and the sensors must stay private: it must not be reachable by the callers of `global-query`.
 
-**OpenAPI spec.** The spec declares the `bearer` security scheme (`Authorization: Bearer <token>`) for every operation except `/-/health`, `/-/ready` and `/-/info`, with or without an authorizer, so `/docs` offers "Authorize". The authorizer checks the credential on `/_query`, `/_query/sse` and `/_query/validate`.
+**OpenAPI spec.** With an authorizer or authn keys configured, the spec declares the `bearer` security scheme (`Authorization: Bearer <token>`) for every operation except `/-/health`, `/-/ready` and `/-/info`, so `/docs` offers "Authorize". The authorizer checks the credential on `/_query`, `/_query/sse` and `/_query/validate`.
 
 One authorizer ships in-tree, `header`, described below. Out-of-tree authorizers register through the [contrib mechanism](../../plugins/contrib/README.md), which also documents the contract for plugin authors.
 
@@ -105,9 +121,10 @@ The `header` authorizer reads the **scope** from a request header set by a trust
 > **Warning: the `header` authorizer is exactly as safe as the network path in front of it.** It trusts the scope header unconditionally. The gateway must **replace** the scope and principal headers on **every** path a client can reach, never append to them, and no proxy between the gateway and `global-query` may fold repeated headers into one value. If a client can reach `global-query` directly, or through any path that passes its headers through, that client can grant itself any scope. The authorizer refuses to start until the config acknowledges this with `trusted: true`.
 
 ```yaml
-authorizer:
-  type: header
-  config: ./examples/config/global-query-header-authorizer-example-config.yaml
+api:
+  authz:
+    type: header
+    config: ./examples/config/global-query-header-authorizer-example-config.yaml
 ```
 
 Config file (see the [example](../../examples/config/global-query-header-authorizer-example-config.yaml)):

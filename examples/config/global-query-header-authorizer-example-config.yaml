@@ -1,8 +1,9 @@
 # Configuration of the in-tree "header" authorizer. Select it in the global-query config:
 #
-#   authorizer:
-#     type: header
-#     config: ./examples/config/global-query-header-authorizer-example-config.yaml
+#   api:
+#     authz:
+#       type: header
+#       config: ./examples/config/global-query-header-authorizer-example-config.yaml
 #
 # The authorizer reads the scope of a request (the host IDs the caller may query) from a
 # header set by a trusted gateway in front of global-query, and the principal (the caller's

@@ -4,7 +4,7 @@ hostA:
   log: true
 hostB:
   addr: "192.0.2.10:8145"
-  # key_file holds the API key hostB's goProbe requires (api.keys / api.keys_file),
+  # key_file holds the API key hostB's goProbe requires (api.authn.keys / api.authn.keys_file),
   # sent as "Authorization: Bearer <key>". Use either key or key_file. The key is sent as-is,
   # so protect the transport where the trust boundary requires it, e.g. with a TLS-terminating
   # proxy in front of its goProbe:
