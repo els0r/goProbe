@@ -146,8 +146,10 @@ func WithAuthorizer(authorizer authz.Authorizer) Option {
 // WithKeys requires every request for a secured operation to present one of keys as
 // `Authorization: Bearer <key>` (`Authorization: digest <key>` is accepted as well). An
 // operation is secured unless it declares `security: []`. The docs routes, /metrics and
-// /debug/pprof are not operations and stay open. Without keys, no check is installed and,
-// unless an authorizer is configured, the API is open and its spec declares no security
+// /debug/pprof are not operations and stay open. A blank key never matches: with blank keys
+// only, the API is secured and every request for a secured operation is rejected. Without
+// keys, no check is installed and, unless an authorizer is configured, the API is open and its
+// spec declares no security
 func WithKeys(keys ...string) Option {
 	return func(server *DefaultServer) {
 		server.keys = keys

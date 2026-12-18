@@ -25,13 +25,17 @@ const (
 // APIKeyMiddleware answers 401 to every request for a secured operation that does not present
 // one of keys as `Authorization: Bearer <key>` or `Authorization: digest <key>`. An operation is
 // secured unless it declares an empty security requirement (`security: []`). Keys are compared
-// in constant time and never logged.
+// in constant time and never logged. A blank key never matches: with blank keys only, every
+// request for a secured operation is rejected.
 //
 // huma attaches the API middlewares to an operation when it is registered, so the middleware
 // must be installed with UseMiddleware before the first operation is registered
 func APIKeyMiddleware(a huma.API, keys []string) func(huma.Context, func(huma.Context)) {
 	digests := make([][sha256.Size]byte, 0, len(keys))
 	for _, key := range keys {
+		if strings.TrimSpace(key) == "" {
+			continue
+		}
 		digests = append(digests, sha256.Sum256([]byte(key)))
 	}
 
@@ -77,9 +81,13 @@ func checkAPIKey(header string, digests [][sha256.Size]byte) string {
 	if !strings.EqualFold(scheme, BearerScheme) && !strings.EqualFold(scheme, legacyKeyScheme) {
 		return "unsupported authorization scheme"
 	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "missing key"
+	}
 
 	// compare against every key so that the time taken does not reveal which one matched
-	digest := sha256.Sum256([]byte(strings.TrimSpace(key)))
+	digest := sha256.Sum256([]byte(key))
 	match := 0
 	for i := range digests {
 		match |= subtle.ConstantTimeCompare(digest[:], digests[i][:])

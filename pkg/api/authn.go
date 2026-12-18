@@ -55,7 +55,7 @@ func (c *AuthnConfig) LoadKeysFile() error {
 	return nil
 }
 
-// Validate rejects short and demo keys. Its errors never contain a key
+// Validate rejects blank, short and demo keys. Its errors never contain a key
 func (c AuthnConfig) Validate() error {
 	for _, key := range c.Keys {
 		if err := checkKey(key); err != nil {
@@ -66,6 +66,9 @@ func (c AuthnConfig) Validate() error {
 }
 
 func checkKey(key string) error {
+	if strings.TrimSpace(key) == "" {
+		return errors.New("API key considered insecure: blank key")
+	}
 	if len(key) < minKeyLength {
 		return fmt.Errorf("API key considered insecure: insufficient key length %d", len(key))
 	}

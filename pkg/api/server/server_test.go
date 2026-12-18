@@ -78,6 +78,7 @@ func TestNewDefault_DeclaresSecurity(t *testing.T) {
 		{name: "with keys", opts: []Option{WithKeys(testKey)}, secured: true},
 		{name: "with authorizer", opts: []Option{WithAuthorizer(stubAuthorizer{})}, secured: true},
 		{name: "with keys and authorizer", opts: []Option{WithKeys(testKey), WithAuthorizer(stubAuthorizer{})}, secured: true},
+		{name: "with a blank key only", opts: []Option{WithKeys("")}, secured: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -254,6 +255,8 @@ func TestWriteOpenAPISpec_DeclaresUnauthorized(t *testing.T) {
 
 func TestNewDefault_Keys(t *testing.T) {
 	keyed := newTestServer(t, WithKeys(testKey))
+	mixed := newTestServer(t, WithKeys(testKey, "", "   "))
+	blank := newTestServer(t, WithKeys(""))
 	open := newTestServer(t)
 
 	tests := []struct {
@@ -277,6 +280,13 @@ func TestNewDefault_Keys(t *testing.T) {
 		{name: "keys: schemas open", server: keyed, path: "/schemas/ErrorModel.json", expected: http.StatusOK},
 		{name: "keys: metrics open", server: keyed, path: "/metrics", expected: http.StatusOK},
 		{name: "keys: pprof open", server: keyed, path: "/debug/pprof/", expected: http.StatusOK},
+		{name: "mixed blank keys: secured with bare bearer", server: mixed, path: securedPath, authorization: "Bearer", expected: http.StatusUnauthorized},
+		{name: "mixed blank keys: secured with bearer and trailing spaces", server: mixed, path: securedPath, authorization: "Bearer   ", expected: http.StatusUnauthorized},
+		{name: "mixed blank keys: secured with bare digest", server: mixed, path: securedPath, authorization: "digest", expected: http.StatusUnauthorized},
+		{name: "mixed blank keys: secured with bearer key", server: mixed, path: securedPath, authorization: "Bearer " + testKey, expected: http.StatusNoContent},
+		{name: "blank key only: secured with bare bearer", server: blank, path: securedPath, authorization: "Bearer", expected: http.StatusUnauthorized},
+		{name: "blank key only: secured with bearer key", server: blank, path: securedPath, authorization: "Bearer " + testKey, expected: http.StatusUnauthorized},
+		{name: "blank key only: info open", server: blank, path: api.InfoRoute, expected: http.StatusOK},
 		{name: "no keys: secured without header", server: open, path: securedPath, expected: http.StatusNoContent},
 		{name: "no keys: secured with arbitrary bearer", server: open, path: securedPath, authorization: "Bearer x", expected: http.StatusNoContent},
 		{name: "no keys: secured with digest", server: open, path: securedPath, authorization: "digest x", expected: http.StatusNoContent},

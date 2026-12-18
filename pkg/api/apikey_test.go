@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -99,6 +100,59 @@ func TestAPIKeyMiddleware_RejectedRequest_OneWarningWithoutKey(t *testing.T) {
 	}
 	require.Len(t, warnings, 1)
 	assert.Equal(t, "invalid key", warnings[0]["reason"])
+}
+
+// TestAPIKeyMiddleware_BlankCredential pins that a request without a credential after the
+// scheme is rejected before any key is compared, and that a blank configured key never
+// matches: a mix of valid and blank keys accepts the valid key only, blank keys alone accept
+// nothing
+func TestAPIKeyMiddleware_BlankCredential(t *testing.T) {
+	mixed := []string{testKeyA, "", "   "}
+	blank := []string{"", "   "}
+
+	tests := []struct {
+		name          string
+		keys          []string
+		authorization string
+		expected      int
+		reason        string // the reason the rejection is logged with
+	}{
+		{name: "bare bearer", keys: mixed, authorization: "Bearer", expected: http.StatusUnauthorized, reason: "missing key"},
+		{name: "bearer with trailing spaces", keys: mixed, authorization: "Bearer   ", expected: http.StatusUnauthorized, reason: "missing key"},
+		{name: "bare digest", keys: mixed, authorization: "digest", expected: http.StatusUnauthorized, reason: "missing key"},
+		{name: "digest with trailing spaces", keys: mixed, authorization: "digest   ", expected: http.StatusUnauthorized, reason: "missing key"},
+		{name: "valid key", keys: mixed, authorization: "Bearer " + testKeyA, expected: http.StatusNoContent},
+		{name: "blank keys only: bare bearer", keys: blank, authorization: "Bearer", expected: http.StatusUnauthorized, reason: "missing key"},
+		{name: "blank keys only: key", keys: blank, authorization: "Bearer " + testKeyA, expected: http.StatusUnauthorized, reason: "invalid key"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			records := logtest.Capture[map[string]any](t, logging.LevelInfo)
+			a := setupKeyedAPI(t, tt.keys...)
+
+			// humatest trims header values, so the request is built here to keep trailing spaces
+			req := httptest.NewRequest(http.MethodGet, securedPath, nil)
+			req.Header.Set("Authorization", tt.authorization)
+			resp := httptest.NewRecorder()
+			a.Adapter().ServeHTTP(resp, req)
+
+			assert.Equal(t, tt.expected, resp.Code)
+			var reasons []any
+			for _, rec := range records() {
+				assert.NotContains(t, fmt.Sprint(rec), testKeyA)
+				if rec["level"] == "warn" {
+					reasons = append(reasons, rec["reason"])
+				}
+			}
+			if tt.expected != http.StatusUnauthorized {
+				assert.Empty(t, reasons)
+				return
+			}
+			assert.Equal(t, BearerScheme, resp.Header().Get(wwwAuthenticateHeaderKey))
+			assert.Equal(t, DetailUnauthenticated, decodeProblem(t, resp.Body.Bytes()).Detail)
+			assert.Equal(t, []any{tt.reason}, reasons)
+		})
+	}
 }
 
 func TestCheckAPIKey_NoKeysRejectsEverything(t *testing.T) {

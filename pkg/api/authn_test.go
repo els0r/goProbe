@@ -3,6 +3,7 @@ package api
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,6 +80,7 @@ func TestAuthnConfig_Validate(t *testing.T) {
 		{name: "valid keys", keys: []string{testKeyA, testKeyB}},
 		{name: "short key", keys: []string{testKeyA, "tooshort"}, invalid: "tooshort"},
 		{name: "demo key", keys: []string{demoKey}, invalid: demoKey},
+		{name: "blank key", keys: []string{testKeyA, strings.Repeat(" ", minKeyLength)}, invalid: strings.Repeat(" ", minKeyLength)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
