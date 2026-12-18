@@ -85,6 +85,10 @@ func TestRegisterQueryAPI_SensorSpec(t *testing.T) {
 				assert.NotContains(t, op.Responses, "403", id)
 				assert.NotContains(t, op.Responses, "503", id)
 				assert.NotContains(t, op.Description, authorizerSentence, id)
+				if id == "query-post-run" || id == "query-post-run-sse" {
+					assert.Contains(t, op.Responses, "422", id)
+					assert.Contains(t, op.Responses, "500", id)
+				}
 				if len(tt.keys) == 0 {
 					assert.NotContains(t, op.Responses, "401", id)
 					continue

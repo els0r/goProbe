@@ -12,6 +12,16 @@ import (
 
 var queryTags = []string{"Query"}
 
+// runErrors returns the statuses of the operations that run a query regardless of
+// authentication: 422 for an invalid query and 500 for a failed run. A fresh slice per call:
+// huma appends to it on registration
+func runErrors() []int {
+	return []int{
+		http.StatusUnprocessableEntity,
+		http.StatusInternalServerError,
+	}
+}
+
 // authorizerErrors returns the statuses the authorization middleware answers with on the query
 // operations of a distributed API, beyond the 401 every secured operation declares (see
 // AuthorizationMiddleware). Declared on those operations so that generated clients handle them.
@@ -44,14 +54,15 @@ func (m QueryMiddlewares) run() huma.Middlewares {
 }
 
 // operation returns op with middlewares. If Auth is set, op declares the statuses of the
-// authorizer and appends authorizationDescription to its description after sep
+// authorizer and appends authorizationDescription to its description after sep. Operations
+// that run a query declare runErrors in any case
 func (m QueryMiddlewares) operation(op huma.Operation, sep string, middlewares huma.Middlewares) huma.Operation {
 	op.Middlewares = middlewares
 	if len(m.Auth) == 0 {
 		return op
 	}
 	op.Description += sep + authorizationDescription
-	op.Errors = authorizerErrors()
+	op.Errors = append(op.Errors, authorizerErrors()...)
 	return op
 }
 
@@ -143,6 +154,7 @@ func runOperation() huma.Operation {
 		Summary:     "Run query",
 		Description: "Runs a query based on the parameters provided in the body",
 		Tags:        queryTags,
+		Errors:      runErrors(),
 	}
 }
 
@@ -157,7 +169,8 @@ func sseOperation() huma.Operation {
 Pushes back partial results via SSE. Partial results will be truncated to the first 100 items to save bandwidth on larger queries.
 
 The final result will honor the limit parameter passed in the query args.`,
-		Tags: queryTags,
+		Tags:   queryTags,
+		Errors: runErrors(),
 	}
 }
 

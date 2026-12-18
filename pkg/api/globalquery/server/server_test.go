@@ -43,8 +43,8 @@ var queryOperationIDs = []string{"query-post-run", "query-post-run-sse", "query-
 
 // TestGenerateOpenAPISpec_DeclaresSecurity pins the security the spec declares: none without
 // keys or authorizer. With either, the query operations inherit the document's Bearer
-// requirement and only the info operations are declared open. Only an authorizer adds its
-// 403 and 503 to the query operations
+// requirement and only the info operations are declared open. The query operations always
+// declare 422 and 500; only an authorizer adds 403 and 503
 func TestGenerateOpenAPISpec_DeclaresSecurity(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -73,6 +73,10 @@ func TestGenerateOpenAPISpec_DeclaresSecurity(t *testing.T) {
 			}
 			for _, id := range queryOperationIDs {
 				require.Contains(t, ops, id)
+				if id == "query-post-run" || id == "query-post-run-sse" {
+					assert.Contains(t, ops[id].Responses, "422", id)
+					assert.Contains(t, ops[id].Responses, "500", id)
+				}
 				if tt.authorizer {
 					assertAuthorizationStatuses(t, ops[id])
 					continue
