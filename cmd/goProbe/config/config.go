@@ -27,6 +27,7 @@ import (
 	"golang.org/x/time/rate"
 	"gopkg.in/yaml.v3"
 
+	"github.com/els0r/goProbe/v4/pkg/api"
 	"github.com/els0r/goProbe/v4/pkg/goDB/encoder/encoders"
 )
 
@@ -36,13 +37,6 @@ const (
 
 	maxConfigSize = 16 * 1024 * 1024 // 16 MiB
 )
-
-// demoKeys stores the API keys that should, under no circumstance, be used in production.
-// They coincide with the keys shown in the README file of goProbe
-var demoKeys = map[string]struct{}{
-	"da53ae3fb482db63d9606a9324a694bf51f7ad47623c04ab7b97a811f2a78e05": {},
-	"9e3b84ae1437a73154ac5c48a37d5085a3f6e68621b56b626f81620de271a2f6": {},
-}
 
 // the validator interface is a contract to show if a concrete type is
 // configured according to its predefined value range
@@ -203,8 +197,7 @@ type APIConfig struct {
 	DisableIfaceMetrics bool                 `json:"disable_iface_metrics" yaml:"disable_iface_metrics" mapstructure:"disable_iface_metrics"`
 	Profiling           bool                 `json:"profiling" yaml:"profiling" mapstructure:"profiling"`
 	Timeout             int                  `json:"request_timeout" yaml:"request_timeout" mapstructure:"request_timeout"`
-	Keys                []string             `json:"keys" yaml:"keys" mapstructure:"keys"`
-	KeysFile            string               `json:"keys_file" yaml:"keys_file" mapstructure:"keys_file"`
+	Authn               api.AuthnConfig      `json:"authn" yaml:"authn" mapstructure:"authn"`
 	QueryRateLimit      QueryRateLimitConfig `json:"query_rate_limit" yaml:"query_rate_limit" mapstructure:"query_rate_limit"`
 }
 
@@ -239,13 +232,9 @@ func (a APIConfig) validate() error {
 	if a.QueryRateLimit.MaxConcurrent < 0 {
 		return errorInvalidAPIQueryRateLimit
 	}
-	for _, key := range a.Keys {
-		err := checkKeyConstraints(key)
-		if err != nil {
-			return err
-		}
+	if err := a.Authn.Validate(); err != nil {
+		return err
 	}
-	// check API key constraints
 	if a.Timeout < 0 {
 		return errorInvalidAPITimeout
 	}
@@ -490,19 +479,4 @@ func Parse(src io.Reader) (*Config, error) {
 // IsRegexpInterfaceMatcher determines if the given interface name is a regexp matcher
 func IsRegexpInterfaceMatcher(iface IfaceName) bool {
 	return strings.HasPrefix(iface, "/") && strings.HasSuffix(iface, "/")
-}
-
-// checkKeyConstraints rejects short and demo keys. Its errors never contain the key
-func checkKeyConstraints(key string) error {
-	// enforce long API keys (e.g. SHA256)
-	if len(key) < 32 {
-		return fmt.Errorf("API key considered insecure: insufficient key length %d", len(key))
-	}
-
-	// check if someone actually used one of the demo keys
-	_, usedIt := demoKeys[key]
-	if usedIt {
-		return errors.New("API key considered compromised: identical to demo-key in README.md")
-	}
-	return nil
 }

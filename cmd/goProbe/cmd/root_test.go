@@ -7,7 +7,10 @@ import (
 	"testing"
 
 	gpconf "github.com/els0r/goProbe/v4/cmd/goProbe/config"
+	"github.com/els0r/goProbe/v4/internal/logtest"
+	"github.com/els0r/goProbe/v4/pkg/api"
 	"github.com/els0r/goProbe/v4/pkg/conf"
+	"github.com/els0r/telemetry/logging"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +38,7 @@ func TestNewRootCmd(t *testing.T) {
 				"--syslog_flows=true",
 				"--api.addr=127.0.0.1:8080",
 				"--api.metrics=true",
-				"--api.keys=59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8",
+				"--api.authn.keys=59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8",
 				"--api.query_rate_limit.max_req_per_sec=10.5",
 				"--api.query_rate_limit.max_burst=1",
 				"--api.query_rate_limit.max_concurrent=1",
@@ -59,7 +62,7 @@ func TestNewRootCmd(t *testing.T) {
 					DisableIfaceMetrics: false,
 					Profiling:           false,
 					Timeout:             0,
-					Keys:                []string{"59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8"},
+					Authn:               api.AuthnConfig{Keys: []string{"59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8"}},
 					QueryRateLimit: gpconf.QueryRateLimitConfig{
 						MaxReqPerSecond: rate.Limit(10.5),
 						MaxBurst:        1,
@@ -91,7 +94,7 @@ func TestNewRootCmd(t *testing.T) {
 					Exclude: []string{},
 				},
 				API: gpconf.APIConfig{
-					Keys: []string{},
+					Authn: api.AuthnConfig{Keys: []string{}},
 				},
 			},
 			expectedCfgFile: "",
@@ -141,7 +144,7 @@ interfaces:
 					DisableIfaceMetrics: false,
 					Profiling:           false,
 					Timeout:             0,
-					Keys:                []string{},
+					Authn:               api.AuthnConfig{Keys: []string{}},
 					QueryRateLimit: gpconf.QueryRateLimitConfig{
 						MaxReqPerSecond: 0,
 						MaxBurst:        0,
@@ -198,7 +201,7 @@ interfaces:
 					Metrics:             true,
 					DisableIfaceMetrics: true,
 					Profiling:           true,
-					Keys:                []string{},
+					Authn:               api.AuthnConfig{Keys: []string{}},
 				},
 				Interfaces: gpconf.Ifaces{
 					"eth0": {
@@ -246,7 +249,7 @@ interfaces:
 					Exclude: []string{},
 				},
 				API: gpconf.APIConfig{
-					Keys: []string{},
+					Authn: api.AuthnConfig{Keys: []string{}},
 				},
 				Interfaces: gpconf.Ifaces{
 					"eth40.1": {
@@ -399,9 +402,10 @@ interfaces:
 
 func TestInitConfigKeysFile(t *testing.T) {
 	const (
-		fileKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		envKey  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-		cfgKey  = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+		fileKey   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		envKey    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		cfgKey    = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+		envKeyArg = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	)
 
 	tempDir := t.TempDir()
@@ -412,15 +416,16 @@ func TestInitConfigKeysFile(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		keysFile string // api.keys_file in the config file
-		env      string // API_KEYS_FILE
-		flag     string // --api.keys_file
+		keysFile string            // api.authn.keys_file in the config file
+		env      map[string]string // environment
+		flag     string            // --api.authn.keys_file
 		expected []string
 		err      bool
 	}{
 		{name: "keys_file merged with keys", keysFile: keysFile, expected: []string{cfgKey, fileKey}},
-		{name: "env overrides keys_file", keysFile: keysFile, env: envKeysFile, expected: []string{cfgKey, envKey}},
-		{name: "env without keys_file", env: envKeysFile, expected: []string{cfgKey, envKey}},
+		{name: "env overrides keys_file", keysFile: keysFile, env: map[string]string{"API_AUTHN_KEYS_FILE": envKeysFile}, expected: []string{cfgKey, envKey}},
+		{name: "env without keys_file", env: map[string]string{"API_AUTHN_KEYS_FILE": envKeysFile}, expected: []string{cfgKey, envKey}},
+		{name: "env keys override keys", keysFile: keysFile, env: map[string]string{"API_AUTHN_KEYS": envKeyArg}, expected: []string{envKeyArg, fileKey}},
 		{name: "flag without keys_file", flag: envKeysFile, expected: []string{cfgKey, envKey}},
 		{name: "missing keys_file", keysFile: filepath.Join(tempDir, "missing"), err: true},
 	}
@@ -429,20 +434,20 @@ func TestInitConfigKeysFile(t *testing.T) {
 			viper.Reset()
 
 			configPath := filepath.Join(t.TempDir(), "goprobe.yaml")
-			configContent := "db:\n  path: /tmp/db\napi:\n  addr: localhost:8145\n  keys:\n    - " + cfgKey + "\n"
+			configContent := "db:\n  path: /tmp/db\napi:\n  addr: localhost:8145\n  authn:\n    keys:\n      - " + cfgKey + "\n"
 			if tt.keysFile != "" {
-				configContent += "  keys_file: " + tt.keysFile + "\n"
+				configContent += "    keys_file: " + tt.keysFile + "\n"
 			}
 			require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0o600))
-			if tt.env != "" {
-				t.Setenv("API_KEYS_FILE", tt.env)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
 			}
 
 			rootCmd, err := newRootCmd(func(_ context.Context, _ *gpconf.Config) error { return nil })
 			require.NoError(t, err)
 			args := []string{"--config=" + configPath}
 			if tt.flag != "" {
-				args = append(args, "--"+flagAPIKeysFile+"="+tt.flag)
+				args = append(args, "--"+flagAPIAuthnKeysFile+"="+tt.flag)
 			}
 			require.NoError(t, rootCmd.ParseFlags(args))
 			viper.Set(conf.ConfigFile, configPath)
@@ -454,7 +459,7 @@ func TestInitConfigKeysFile(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tt.expected, cfg.API.Keys)
+			assert.Equal(t, tt.expected, cfg.API.Authn.Keys)
 		})
 	}
 }
@@ -469,7 +474,7 @@ func TestLoadConfigSucceedsAfterKeysFileRemoved(t *testing.T) {
 	require.NoError(t, os.WriteFile(keysFile, []byte(fileKey+"\n"), 0o600))
 
 	configPath := filepath.Join(tempDir, "goprobe.yaml")
-	configContent := "db:\n  path: /tmp/db\napi:\n  addr: localhost:8145\n  keys_file: " + keysFile + "\n" +
+	configContent := "db:\n  path: /tmp/db\napi:\n  addr: localhost:8145\n  authn:\n    keys_file: " + keysFile + "\n" +
 		"interfaces:\n  eth0:\n    ring_buffer:\n      block_size: 1048576\n      num_blocks: 4\n"
 	require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0o600))
 
@@ -480,21 +485,21 @@ func TestLoadConfigSucceedsAfterKeysFileRemoved(t *testing.T) {
 
 	cfg := &gpconf.Config{}
 	require.NoError(t, initConfig(cfg))
-	require.Equal(t, []string{fileKey}, cfg.API.Keys)
+	require.Equal(t, []string{fileKey}, cfg.API.Authn.Keys)
 
 	require.NoError(t, os.Remove(keysFile))
 
 	reloaded, err := loadConfig()
 	require.NoError(t, err)
 	assert.Contains(t, reloaded.Interfaces, "eth0")
-	assert.Equal(t, keysFile, reloaded.API.KeysFile)
+	assert.Equal(t, keysFile, reloaded.API.Authn.KeysFile)
 
 	monitor, err := gpconf.NewMonitor(configPath, gpconf.WithInitialConfig(cfg))
 	require.NoError(t, err)
 	monitor.SetLoader(loadConfig)
 	_, _, _, err = monitor.Reload(context.Background(), nil)
 	require.NoError(t, err)
-	assert.Equal(t, []string{fileKey}, cfg.API.Keys, "startup keys must not change on reload")
+	assert.Equal(t, []string{fileKey}, cfg.API.Authn.Keys, "startup keys must not change on reload")
 }
 
 func TestKeysFlagWithProfiling(t *testing.T) {
@@ -513,34 +518,34 @@ func TestKeysFlagWithProfiling(t *testing.T) {
 	}{
 		{
 			name:      "keys flag with profiling flag",
-			args:      []string{"--api.keys=" + key, "--api.profiling=true"},
+			args:      []string{"--api.authn.keys=" + key, "--api.profiling=true"},
 			expectErr: errKeysFlagWithProfiling,
 		},
 		{
 			name:      "keys flag with profiling from config file",
-			args:      []string{"--api.keys=" + key},
+			args:      []string{"--api.authn.keys=" + key},
 			cfgAPI:    "  profiling: true\n",
 			expectErr: errKeysFlagWithProfiling,
 		},
 		{
 			name: "keys flag without profiling",
-			args: []string{"--api.keys=" + key},
+			args: []string{"--api.authn.keys=" + key},
 		},
 		{
 			name:      "keys from env with profiling",
 			args:      []string{"--api.profiling=true"},
-			env:       map[string]string{"API_KEYS": key},
+			env:       map[string]string{envAPIAuthnKeys: key},
 			profiling: true,
 		},
 		{
 			name:      "keys from config file with profiling",
 			args:      []string{"--api.profiling=true"},
-			cfgAPI:    "  keys:\n    - " + key + "\n",
+			cfgAPI:    "  authn:\n    keys:\n      - " + key + "\n",
 			profiling: true,
 		},
 		{
 			name:      "keys file flag with profiling",
-			args:      []string{"--api.profiling=true", "--api.keys_file=" + keysFile},
+			args:      []string{"--api.profiling=true", "--api.authn.keys_file=" + keysFile},
 			profiling: true,
 		},
 	}
@@ -571,7 +576,79 @@ func TestKeysFlagWithProfiling(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, capturedCfg)
 			assert.Equal(t, tt.profiling, capturedCfg.API.Profiling)
-			assert.Equal(t, []string{key}, capturedCfg.API.Keys)
+			assert.Equal(t, []string{key}, capturedCfg.API.Authn.Keys)
+		})
+	}
+}
+
+// legacyKeysRecord is the structured view of a log line warning about legacy key settings
+type legacyKeysRecord struct {
+	Level    string   `json:"level"`
+	Msg      string   `json:"msg"`
+	Settings []string `json:"settings"`
+}
+
+// TestLegacyKeys pins that the key settings under api.keys / api.keys_file are ignored: a
+// warning names each one that is set, the keys file is not read and no key is required
+func TestLegacyKeys(t *testing.T) {
+	const key = "59436af63ebf98a39de763d56220edb90267debaa4180b864811c7a44ad35bc8"
+
+	missingFile := filepath.Join(t.TempDir(), "missing")
+
+	tests := []struct {
+		name     string
+		cfgAPI   string // api section of the config file
+		env      map[string]string
+		expected []string // legacy settings named by the warning; nil: no warning
+		keys     []string // resulting authn keys
+	}{
+		{name: "none"},
+		{name: "authn keys", cfgAPI: "  authn:\n    keys:\n      - " + key + "\n", keys: []string{key}},
+		{name: "keys in config file", cfgAPI: "  keys:\n    - " + key + "\n", expected: []string{"api.keys"}},
+		{name: "keys_file in config file", cfgAPI: "  keys_file: " + missingFile + "\n", expected: []string{"api.keys_file"}},
+		{name: "API_KEYS", env: map[string]string{"API_KEYS": key}, expected: []string{"api.keys"}},
+		{name: "API_KEYS_FILE", env: map[string]string{"API_KEYS_FILE": missingFile}, expected: []string{"api.keys_file"}},
+		{
+			name:     "legacy keys next to authn keys",
+			cfgAPI:   "  keys:\n    - " + key + "\n  authn:\n    keys:\n      - " + key + "\n",
+			expected: []string{"api.keys"},
+			keys:     []string{key},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			configPath := filepath.Join(t.TempDir(), "goprobe.yaml")
+			configContent := "db:\n  path: /tmp/db\napi:\n  addr: localhost:8145\n" + tt.cfgAPI
+			require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0o600))
+
+			rootCmd, err := newRootCmd(func(_ context.Context, _ *gpconf.Config) error { return nil })
+			require.NoError(t, err)
+			require.NoError(t, rootCmd.ParseFlags([]string{"--config=" + configPath}))
+			viper.Set(conf.ConfigFile, configPath)
+
+			cfg := &gpconf.Config{}
+			require.NoError(t, initConfig(cfg))
+			if tt.keys == nil {
+				assert.Empty(t, cfg.API.Authn.Keys)
+			} else {
+				assert.Equal(t, tt.keys, cfg.API.Authn.Keys)
+			}
+
+			records := logtest.Capture[legacyKeysRecord](t, logging.LevelDebug)
+			warnLegacyKeys()
+
+			var warned []string
+			for _, rec := range records() {
+				if rec.Level == "warn" && rec.Msg == msgLegacyKeys {
+					warned = append(warned, rec.Settings...)
+				}
+			}
+			assert.Equal(t, tt.expected, warned)
 		})
 	}
 }

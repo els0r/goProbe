@@ -5,9 +5,37 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/els0r/goProbe/v4/pkg/api"
 	"github.com/els0r/goProbe/v4/pkg/defaults"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestAPIConfig_Validate_AuthnKeys(t *testing.T) {
+	const validKey = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	tests := []struct {
+		name    string
+		cfg     APIConfig
+		invalid bool
+	}{
+		{name: "no keys", cfg: APIConfig{Addr: "localhost:8145"}},
+		{name: "valid key", cfg: APIConfig{Addr: "localhost:8145", Authn: api.AuthnConfig{Keys: []string{validKey}}}},
+		{name: "short key", cfg: APIConfig{Addr: "localhost:8145", Authn: api.AuthnConfig{Keys: []string{validKey, "tooshort"}}}, invalid: true},
+		{name: "short key without API", cfg: APIConfig{Authn: api.AuthnConfig{Keys: []string{"tooshort"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.cfg.validate()
+			if !tt.invalid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "tooshort", "the error must not reveal the key")
+		})
+	}
+}
 
 func TestValidate(t *testing.T) {
 	var tests = []struct {
@@ -41,8 +69,8 @@ func TestValidate(t *testing.T) {
 					},
 				},
 				API: APIConfig{
-					Addr: "unix:/var/run/goprobe.sock",
-					Keys: []string{"testtesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttest"},
+					Addr:  "unix:/var/run/goprobe.sock",
+					Authn: api.AuthnConfig{Keys: []string{"testtesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttest"}},
 				},
 			},
 			nil,
@@ -110,7 +138,7 @@ func TestValidate(t *testing.T) {
 					},
 				},
 				API: APIConfig{
-					Keys: []string{"testtesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttest"},
+					Authn: api.AuthnConfig{Keys: []string{"testtesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttesttest"}},
 				},
 			},
 			nil,

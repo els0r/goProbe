@@ -1,4 +1,4 @@
-package config
+package api
 
 import (
 	"os"
@@ -9,11 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const (
-	testKeyA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	testKeyB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	testKeyC = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-)
+const testKeyC = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
 func writeKeysFile(t *testing.T, content string) string {
 	t.Helper()
@@ -22,7 +18,7 @@ func writeKeysFile(t *testing.T, content string) string {
 	return path
 }
 
-func TestAPIConfig_LoadKeysFile(t *testing.T) {
+func TestAuthnConfig_LoadKeysFile(t *testing.T) {
 	tests := []struct {
 		name     string
 		keys     []string
@@ -40,7 +36,7 @@ func TestAPIConfig_LoadKeysFile(t *testing.T) {
 			expected: []string{testKeyA, testKeyB},
 		},
 		{
-			name:     "merged after api.keys, duplicates dropped",
+			name:     "merged after keys, duplicates dropped",
 			keys:     []string{testKeyA, testKeyC},
 			content:  new(testKeyB + "\n" + testKeyA + "\n" + testKeyB + "\n"),
 			expected: []string{testKeyA, testKeyC, testKeyB},
@@ -51,7 +47,7 @@ func TestAPIConfig_LoadKeysFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := APIConfig{Keys: tt.keys}
+			cfg := AuthnConfig{Keys: tt.keys}
 			switch {
 			case tt.noFile:
 			case tt.content == nil:
@@ -71,11 +67,37 @@ func TestAPIConfig_LoadKeysFile(t *testing.T) {
 	}
 }
 
-func TestAPIConfig_LoadKeysFile_KeysAreValidated(t *testing.T) {
-	cfg := APIConfig{Addr: "localhost:8145", KeysFile: writeKeysFile(t, "tooshort\n")}
+func TestAuthnConfig_Validate(t *testing.T) {
+	const demoKey = "da53ae3fb482db63d9606a9324a694bf51f7ad47623c04ab7b97a811f2a78e05"
+
+	tests := []struct {
+		name    string
+		keys    []string
+		invalid string // the key the error must not reveal; empty: valid
+	}{
+		{name: "no keys"},
+		{name: "valid keys", keys: []string{testKeyA, testKeyB}},
+		{name: "short key", keys: []string{testKeyA, "tooshort"}, invalid: "tooshort"},
+		{name: "demo key", keys: []string{demoKey}, invalid: demoKey},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := AuthnConfig{Keys: tt.keys}.Validate()
+			if tt.invalid == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), tt.invalid, "the error must not reveal the key")
+		})
+	}
+}
+
+func TestAuthnConfig_LoadKeysFile_KeysAreValidated(t *testing.T) {
+	cfg := AuthnConfig{KeysFile: writeKeysFile(t, "tooshort\n")}
 	require.NoError(t, cfg.LoadKeysFile())
 
-	err := cfg.validate()
+	err := cfg.Validate()
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "tooshort", "the error must not reveal the key")
 }

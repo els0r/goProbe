@@ -70,7 +70,11 @@ func newRootCmd(run runFunc) (*cobra.Command, error) {
 				return fmt.Errorf("invalid configuration: %w", err)
 			}
 
-			return initLogging()
+			if err := initLogging(); err != nil {
+				return err
+			}
+			warnLegacyKeys()
+			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return run(cmd.Context(), cfg)
@@ -105,8 +109,8 @@ const (
 	flagAPIDisableIfaceMetrics         = apiKey + ".disable_iface_metrics"
 	flagAPIProfiling                   = apiKey + ".profiling"
 	flagAPITimeout                     = apiKey + ".request_timeout"
-	flagAPIKeys                        = apiKey + ".keys"
-	flagAPIKeysFile                    = apiKey + ".keys_file"
+	flagAPIAuthnKeys                   = apiKey + ".authn.keys"
+	flagAPIAuthnKeysFile               = apiKey + ".authn.keys_file"
 	flagAPIQueryRateLimitMaxReq        = apiKey + ".query_rate_limit.max_req_per_sec"
 	flagAPIQueryRateLimitMaxBurst      = apiKey + ".query_rate_limit.max_burst"
 	flagAPIQueryRateLimitMaxConcurrent = apiKey + ".query_rate_limit.max_concurrent"
@@ -149,8 +153,8 @@ func registerFlags(cmd *cobra.Command, cfg *gpconf.Config) error {
 	pflags.BoolVar(&cfg.API.DisableIfaceMetrics, flagAPIDisableIfaceMetrics, false, "disable per-interface metrics")
 	pflags.BoolVar(&cfg.API.Profiling, flagAPIProfiling, false, "enable API profiling")
 	pflags.IntVar(&cfg.API.Timeout, flagAPITimeout, 0, "API request timeout in seconds")
-	pflags.StringSliceVar(&cfg.API.Keys, flagAPIKeys, nil, "API keys; once set, every API operation except health, readiness and info requires one as 'Authorization: Bearer <key>'. Without keys the API is open. Rejected with "+flagAPIProfiling+", which exposes the command line: use "+flagAPIKeysFile+" or API_KEYS")
-	pflags.StringVar(&cfg.API.KeysFile, flagAPIKeysFile, "", "file with one API key per line (# comments and blank lines skipped), merged with "+flagAPIKeys)
+	pflags.StringSliceVar(&cfg.API.Authn.Keys, flagAPIAuthnKeys, nil, "API keys; once set, every API operation except health, readiness and info requires one as 'Authorization: Bearer <key>'. Without keys the API is open. Rejected with "+flagAPIProfiling+", which exposes the command line: use "+flagAPIAuthnKeysFile+" or "+envAPIAuthnKeys)
+	pflags.StringVar(&cfg.API.Authn.KeysFile, flagAPIAuthnKeysFile, "", "file with one API key per line (# comments and blank lines skipped), merged with "+flagAPIAuthnKeys+"; read at startup only")
 	pflags.Float64(flagAPIQueryRateLimitMaxReq, 0, "maximum query requests per second")
 	pflags.IntVar(&cfg.API.QueryRateLimit.MaxBurst, flagAPIQueryRateLimitMaxBurst, 0, "maximum query burst size")
 	pflags.IntVar(&cfg.API.QueryRateLimit.MaxConcurrent, flagAPIQueryRateLimitMaxConcurrent, 0, "maximum concurrent queries")
@@ -162,16 +166,41 @@ func registerFlags(cmd *cobra.Command, cfg *gpconf.Config) error {
 	return viper.BindPFlags(pflags)
 }
 
+// envAPIAuthnKeys is the environment variable viper maps to flagAPIAuthnKeys
+const envAPIAuthnKeys = "API_AUTHN_KEYS"
+
 // errKeysFlagWithProfiling denotes API keys passed on the command line while profiling is enabled:
 // the pprof cmdline endpoint serves the process arguments, keys included
-var errKeysFlagWithProfiling = errors.New("--" + flagAPIKeys + " cannot be used with " + flagAPIProfiling +
-	" enabled, since /debug/pprof/cmdline exposes the command line: pass the keys with --" + flagAPIKeysFile + " or API_KEYS")
+var errKeysFlagWithProfiling = errors.New("--" + flagAPIAuthnKeys + " cannot be used with " + flagAPIProfiling +
+	" enabled, since /debug/pprof/cmdline exposes the command line: pass the keys with --" + flagAPIAuthnKeysFile + " or " + envAPIAuthnKeys)
 
 func checkKeysFlagWithProfiling(cmd *cobra.Command, cfg *gpconf.Config) error {
-	if cfg.API.Profiling && cmd.Flags().Changed(flagAPIKeys) {
+	if cfg.API.Profiling && cmd.Flags().Changed(flagAPIAuthnKeys) {
 		return errKeysFlagWithProfiling
 	}
 	return nil
+}
+
+// legacyKeySettings are the API key settings goProbe accepted without enforcing them. They
+// are ignored: keys are configured under api.authn
+var legacyKeySettings = []string{apiKey + ".keys", apiKey + ".keys_file"}
+
+const msgLegacyKeys = "ignoring API keys set with api.keys / api.keys_file (API_KEYS / API_KEYS_FILE), they are not enforced: configure " +
+	flagAPIAuthnKeys + " or " + flagAPIAuthnKeysFile + " instead"
+
+// warnLegacyKeys logs a warning naming every legacy key setting set in the config file or
+// the environment
+func warnLegacyKeys() {
+	var set []string
+	for _, key := range legacyKeySettings {
+		if viper.IsSet(key) {
+			set = append(set, key)
+		}
+	}
+	if len(set) == 0 {
+		return
+	}
+	logging.Logger().Warn(msgLegacyKeys, "settings", set)
 }
 
 // initConfig reads in config file and ENV variables if set.
@@ -198,7 +227,7 @@ func initConfig(cfg *gpconf.Config) error {
 
 	// The keys file is read once at startup: config reloads only update the interfaces, so
 	// a key file that is rotated or removed later neither changes the API keys nor fails a reload
-	if err := cfg.API.LoadKeysFile(); err != nil {
+	if err := cfg.API.Authn.LoadKeysFile(); err != nil {
 		return fmt.Errorf("failed to load API keys: %w", err)
 	}
 
@@ -321,8 +350,10 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	// write spec and exit
 	openAPIfile := viper.GetString(flagOpenAPISpecOutfile)
 	if openAPIfile != "" {
-		// skeleton server just for route registration
-		err := server.GenerateSpec(context.Background(), openAPIfile, gpserver.New("127.0.0.1:8145", config.DB.Path, nil, nil))
+		// skeleton server just for route registration. The keys only decide whether the spec
+		// declares security
+		err := server.GenerateSpec(context.Background(), openAPIfile, gpserver.New("127.0.0.1:8145", config.DB.Path, nil, nil,
+			server.WithKeys(cfg.API.Authn.Keys...)))
 		if err != nil {
 			return fmt.Errorf("failed to generate OpenAPI spec: %w", err)
 		}
@@ -408,11 +439,11 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 		}
 		// The keys come from the startup configuration: only initConfig merges the keys file,
 		// the monitor's config is the reload loader's output
-		if keys := cfg.API.Keys; len(keys) > 0 {
+		if keys := cfg.API.Authn.Keys; len(keys) > 0 {
 			apiOptions = append(apiOptions, server.WithKeys(keys...))
 			logger.Info("API requires a key", "keys", len(keys))
 		} else {
-			logger.Warn("API is open: no API keys configured", "hint", "set "+flagAPIKeysFile+" or "+flagAPIKeys)
+			logger.Warn("API is open: no API keys configured", "hint", "set "+flagAPIAuthnKeysFile+" or "+flagAPIAuthnKeys)
 		}
 
 		apiServer = gpserver.New(config.API.Addr, config.DB.Path, captureManager, configMonitor, apiOptions...)
