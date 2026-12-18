@@ -109,6 +109,7 @@ const (
 	flagAPIDisableIfaceMetrics         = apiKey + ".disable_iface_metrics"
 	flagAPIProfiling                   = apiKey + ".profiling"
 	flagAPITimeout                     = apiKey + ".request_timeout"
+	flagAPILegacyKeys                  = apiKey + ".keys"
 	flagAPIAuthnKeys                   = apiKey + ".authn.keys"
 	flagAPIAuthnKeysFile               = apiKey + ".authn.keys_file"
 	flagAPIQueryRateLimitMaxReq        = apiKey + ".query_rate_limit.max_req_per_sec"
@@ -155,6 +156,11 @@ func registerFlags(cmd *cobra.Command, cfg *gpconf.Config) error {
 	pflags.IntVar(&cfg.API.Timeout, flagAPITimeout, 0, "API request timeout in seconds")
 	pflags.StringSliceVar(&cfg.API.Authn.Keys, flagAPIAuthnKeys, nil, "API keys; once set, every API operation except health, readiness and info requires one as 'Authorization: Bearer <key>'. Without keys the API is open. Rejected with "+flagAPIProfiling+", which exposes the command line: use "+flagAPIAuthnKeysFile+" or "+envAPIAuthnKeys)
 	pflags.StringVar(&cfg.API.Authn.KeysFile, flagAPIAuthnKeysFile, "", "file with one API key per line (# comments and blank lines skipped), merged with "+flagAPIAuthnKeys+"; read at startup only")
+	// accepted so that a sensor started with the flag of v4.2.13 still starts; it feeds only warnLegacyKeys
+	pflags.StringSlice(flagAPILegacyKeys, nil, "")
+	if err := pflags.MarkDeprecated(flagAPILegacyKeys, "API keys are not enforced with it: use --"+flagAPIAuthnKeysFile+" or --"+flagAPIAuthnKeys); err != nil {
+		return fmt.Errorf("failed to deprecate flag %s: %w", flagAPILegacyKeys, err)
+	}
 	pflags.Float64(flagAPIQueryRateLimitMaxReq, 0, "maximum query requests per second")
 	pflags.IntVar(&cfg.API.QueryRateLimit.MaxBurst, flagAPIQueryRateLimitMaxBurst, 0, "maximum query burst size")
 	pflags.IntVar(&cfg.API.QueryRateLimit.MaxConcurrent, flagAPIQueryRateLimitMaxConcurrent, 0, "maximum concurrent queries")
@@ -183,13 +189,13 @@ func checkKeysFlagWithProfiling(cmd *cobra.Command, cfg *gpconf.Config) error {
 
 // legacyKeySettings are the API key settings goProbe accepted without enforcing them. They
 // are ignored: keys are configured under api.authn
-var legacyKeySettings = []string{apiKey + ".keys", apiKey + ".keys_file"}
+var legacyKeySettings = []string{flagAPILegacyKeys, apiKey + ".keys_file"}
 
 const msgLegacyKeys = "ignoring API keys set with api.keys / api.keys_file (API_KEYS / API_KEYS_FILE), they are not enforced: configure " +
 	flagAPIAuthnKeys + " or " + flagAPIAuthnKeysFile + " instead"
 
-// warnLegacyKeys logs a warning naming every legacy key setting set in the config file or
-// the environment
+// warnLegacyKeys logs a warning naming every legacy key setting set in the config file, the
+// environment or, for api.keys, the deprecated flag
 func warnLegacyKeys() {
 	var set []string
 	for _, key := range legacyKeySettings {

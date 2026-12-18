@@ -599,6 +599,7 @@ func TestLegacyKeys(t *testing.T) {
 		name     string
 		cfgAPI   string // api section of the config file
 		env      map[string]string
+		args     []string // extra command line arguments
 		expected []string // legacy settings named by the warning; nil: no warning
 		keys     []string // resulting authn keys
 	}{
@@ -608,6 +609,7 @@ func TestLegacyKeys(t *testing.T) {
 		{name: "keys_file in config file", cfgAPI: "  keys_file: " + missingFile + "\n", expected: []string{"api.keys_file"}},
 		{name: "API_KEYS", env: map[string]string{"API_KEYS": key}, expected: []string{"api.keys"}},
 		{name: "API_KEYS_FILE", env: map[string]string{"API_KEYS_FILE": missingFile}, expected: []string{"api.keys_file"}},
+		{name: "--api.keys flag", args: []string{"--api.keys=" + key}, expected: []string{"api.keys"}},
 		{
 			name:     "legacy keys next to authn keys",
 			cfgAPI:   "  keys:\n    - " + key + "\n  authn:\n    keys:\n      - " + key + "\n",
@@ -628,7 +630,7 @@ func TestLegacyKeys(t *testing.T) {
 
 			rootCmd, err := newRootCmd(func(_ context.Context, _ *gpconf.Config) error { return nil })
 			require.NoError(t, err)
-			require.NoError(t, rootCmd.ParseFlags([]string{"--config=" + configPath}))
+			require.NoError(t, rootCmd.ParseFlags(append([]string{"--config=" + configPath}, tt.args...)))
 			viper.Set(conf.ConfigFile, configPath)
 
 			cfg := &gpconf.Config{}
