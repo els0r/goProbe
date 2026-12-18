@@ -34,6 +34,22 @@ func Operations(t testing.TB, oapi *huma.OpenAPI) map[string]*huma.Operation {
 	return ops
 }
 
+// AssertNoSecurity asserts that the spec of an API without keys or authorizer declares no
+// security: no security scheme, no document-level requirement, no operation with a security
+// declaration of its own and no 401 response
+func AssertNoSecurity(t testing.TB, oapi *huma.OpenAPI) {
+	t.Helper()
+
+	if oapi.Components != nil {
+		assert.Empty(t, oapi.Components.SecuritySchemes, "open API declares a security scheme")
+	}
+	assert.Nil(t, oapi.Security, "open API declares a document-level security requirement")
+	for id, op := range Operations(t, oapi) {
+		assert.Nil(t, op.Security, "operation %s of an open API declares security", id)
+		assert.NotContains(t, op.Responses, "401", "operation %s of an open API lists a 401 response", id)
+	}
+}
+
 // AssertSecurity asserts that the spec declares the Bearer scheme and requires it at document
 // level, that exactly the OpenOperationIDs declare `security: []` and list no 401 response,
 // and that every other operation inherits the document's requirement and lists a 401 problem

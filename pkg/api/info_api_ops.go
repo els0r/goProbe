@@ -20,12 +20,6 @@ const (
 	getReadyOpName  = "get-ready"
 )
 
-// openSecurity is the security requirement of an operation that needs no credential.
-// huma writes it as `security: []`
-func openSecurity() []map[string][]string {
-	return []map[string][]string{}
-}
-
 // ServiceInfo summarizes the running service's name, version, and commit. If running in
 // kubernetes, it will also print the name of the pod which returned the API call
 type ServiceInfo struct {
@@ -51,7 +45,6 @@ func GetInfoOperation() huma.Operation {
 		Summary:     "Get application info",
 		Description: "Get runtime information about the application.",
 		Tags:        infoTags,
-		Security:    openSecurity(),
 	}
 }
 
@@ -95,7 +88,6 @@ func GetHealthOperation() huma.Operation {
 		Summary:     "Get application health",
 		Description: "Get info whether the application is running.",
 		Tags:        infoTags,
-		Security:    openSecurity(),
 	}
 }
 
@@ -124,7 +116,6 @@ func GetReadyOperation() huma.Operation {
 		Summary:     "Get application readiness",
 		Description: "Get info whether the application is ready.",
 		Tags:        infoTags,
-		Security:    openSecurity(),
 	}
 }
 

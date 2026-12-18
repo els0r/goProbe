@@ -34,14 +34,14 @@ const (
 	maxMultipartMemory = 32 << 20 // 32 MiB
 
 	// SecuritySchemeBearer names the security scheme every operation requires unless it
-	// declares `security: []`
+	// declares `security: []`. The spec declares it only if keys or an authorizer are configured
 	SecuritySchemeBearer = "bearer"
 
-	securitySchemeBearerDescription = "goProbe: one of its API keys (`api.keys`, `api.keys_file`), " +
-		"required only if keys are configured. global-query: a token its authorizer verifies, " +
-		"required only if an authorizer is configured. With the `header` authorizer the scope " +
-		"comes from a header the trusted gateway sets: send requests through that gateway, " +
-		"a Bearer token entered here alone grants nothing."
+	securitySchemeBearerDescription = "One of the API keys configured with `api.authn.keys` or " +
+		"`api.authn.keys_file`, if any. On global-query with an authorizer (`api.authz.type`): " +
+		"the credential the authorizer verifies. With the `header` authorizer the scope comes " +
+		"from a header the trusted gateway sets: send requests through that gateway, a Bearer " +
+		"token entered here alone grants nothing."
 )
 
 // Option denotes a functional option fo a default server instance
@@ -146,8 +146,8 @@ func WithAuthorizer(authorizer authz.Authorizer) Option {
 // WithKeys requires every request for a secured operation to present one of keys as
 // `Authorization: Bearer <key>` (`Authorization: digest <key>` is accepted as well). An
 // operation is secured unless it declares `security: []`. The docs routes, /metrics and
-// /debug/pprof are not operations and stay open. Without keys, no check is installed and
-// the API is open
+// /debug/pprof are not operations and stay open. Without keys, no check is installed and,
+// unless an authorizer is configured, the API is open and its spec declares no security
 func WithKeys(keys ...string) Option {
 	return func(server *DefaultServer) {
 		server.keys = keys
@@ -220,7 +220,7 @@ func NewDefault(serviceName, addr string, opts ...Option) *DefaultServer {
 	s.router = router
 
 	// get a documented API
-	s.api = humagin.New(s.router, apiConfig(serviceName))
+	s.api = humagin.New(s.router, apiConfig(serviceName, s.secured()))
 
 	// huma attaches the API middlewares to an operation when it is registered, so the key
 	// check is installed before the first operation
@@ -237,12 +237,19 @@ func NewDefault(serviceName, addr string, opts ...Option) *DefaultServer {
 	return s
 }
 
-// apiConfig returns the huma configuration of the API. The spec declares the Bearer scheme
-// and requires it, with a 401 response, for every operation that does not declare
-// `security: []`, independent of whether keys are configured, so that a generated spec
-// matches every deployment
-func apiConfig(serviceName string) huma.Config {
+// secured reports whether the API requires a credential: keys or an authorizer are configured
+func (server *DefaultServer) secured() bool {
+	return len(server.keys) > 0 || server.authorizer != nil
+}
+
+// apiConfig returns the huma configuration of the API. If secured, the spec declares the
+// Bearer scheme and requires it, with a 401 response, for every operation that does not
+// declare `security: []`. Otherwise the spec declares no security
+func apiConfig(serviceName string, secured bool) huma.Config {
 	cfg := huma.DefaultConfig(serviceName, version.Short())
+	if !secured {
+		return cfg
+	}
 	if cfg.Components.SecuritySchemes == nil {
 		cfg.Components.SecuritySchemes = make(map[string]*huma.SecurityScheme)
 	}
@@ -321,9 +328,18 @@ func (server *DefaultServer) Authorizer() (authz.Authorizer, bool) {
 }
 
 func (server *DefaultServer) registerInfoRoutes() {
-	huma.Register(server.api, api.GetHealthOperation(), api.GetHealthHandler())
-	huma.Register(server.api, api.GetInfoOperation(), api.GetServiceInfoHandler(server.serviceName))
-	huma.Register(server.api, api.GetReadyOperation(), api.GetReadyHandler())
+	huma.Register(server.api, server.open(api.GetHealthOperation()), api.GetHealthHandler())
+	huma.Register(server.api, server.open(api.GetInfoOperation()), api.GetServiceInfoHandler(server.serviceName))
+	huma.Register(server.api, server.open(api.GetReadyOperation()), api.GetReadyHandler())
+}
+
+// open returns op declared as needing no credential (`security: []`) if the API is secured.
+// Otherwise op is returned unchanged: an open API declares no security at all
+func (server *DefaultServer) open(op huma.Operation) huma.Operation {
+	if server.secured() {
+		op.Security = []map[string][]string{}
+	}
+	return op
 }
 
 func (server *DefaultServer) registerMiddlewares() {

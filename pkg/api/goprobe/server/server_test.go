@@ -30,19 +30,37 @@ func TestNew_WithoutAuthorizer(t *testing.T) {
 	})
 }
 
-// TestGenerateOpenAPISpec_DeclaresSecurity pins that the query, status and config operations
-// inherit the document's Bearer requirement and only the info operations are declared open
+// TestGenerateOpenAPISpec_DeclaresSecurity pins that the spec declares no security without
+// keys. With keys, the query, status and config operations inherit the document's Bearer
+// requirement and only the info operations are declared open
 func TestGenerateOpenAPISpec_DeclaresSecurity(t *testing.T) {
-	oapi := New("127.0.0.1:8145", t.TempDir(), nil, nil).API().OpenAPI()
+	const testKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-	spectest.AssertSecurity(t, oapi)
-	ops := spectest.Operations(t, oapi)
-	for _, id := range []string{
-		"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate",
-		getStatusSingle, getStatusMultiple,
-		getConfigSingle, getConfigMultiple, updateConfigOpName, reloadConfigOpName,
-	} {
-		assert.Contains(t, ops, id)
+	tests := []struct {
+		name string
+		opts []server.Option
+	}{
+		{name: "without keys"},
+		{name: "with keys", opts: []server.Option{server.WithKeys(testKey)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oapi := New("127.0.0.1:8145", t.TempDir(), nil, nil, tt.opts...).API().OpenAPI()
+
+			if len(tt.opts) == 0 {
+				spectest.AssertNoSecurity(t, oapi)
+			} else {
+				spectest.AssertSecurity(t, oapi)
+			}
+			ops := spectest.Operations(t, oapi)
+			for _, id := range []string{
+				"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate",
+				getStatusSingle, getStatusMultiple,
+				getConfigSingle, getConfigMultiple, updateConfigOpName, reloadConfigOpName,
+			} {
+				assert.Contains(t, ops, id)
+			}
+		})
 	}
 }
 

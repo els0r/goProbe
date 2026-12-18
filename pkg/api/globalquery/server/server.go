@@ -44,7 +44,9 @@ func (server *Server) registerRoutes() {
 	// because a middleware was not attached. Authorization covers every query operation,
 	// validation included, and runs before the rate limiter so that rejected requests never
 	// consume the shared budget. Only running a query consumes it. Without an authorizer
-	// queries run unscoped; the global-query command warns about that once at startup
+	// queries run unscoped; the global-query command warns about that once at startup.
+	// With keys as well, the server's key check runs first and owns `Authorization: Bearer`,
+	// so the authorizer must take the caller's identity from elsewhere (e.g. a gateway header)
 	if authorizer, ok := server.Authorizer(); ok {
 		middlewares.Auth = append(middlewares.Auth, api.AuthorizationMiddleware(server.API(), authorizer))
 		opts = append(opts, gqdistributed.WithScopeEnforcement())

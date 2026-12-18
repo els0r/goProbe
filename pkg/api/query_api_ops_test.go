@@ -30,13 +30,18 @@ func (plainRunner) Run(context.Context, *query.Args) (*results.Result, error) {
 
 // TestRegisterQueryAPI_SensorSpec pins the query operations of a sensor: the streaming route
 // exists if the runner streams, no operation declares the statuses of global-query's
-// authorizer or describes it, and each declares the 401 of the server's key check
+// authorizer or describes it, and each declares the 401 of the server's key check if the
+// server has keys
 func TestRegisterQueryAPI_SensorSpec(t *testing.T) {
-	const authorizerSentence = "When an authorizer is configured"
+	const (
+		authorizerSentence = "authorizer"
+		testKey            = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	)
 
 	tests := []struct {
 		name   string
 		runner query.Runner
+		keys   []string
 		want   []string
 		absent []string
 	}{
@@ -46,15 +51,28 @@ func TestRegisterQueryAPI_SensorSpec(t *testing.T) {
 			want:   []string{"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate"},
 		},
 		{
+			name:   "streaming runner with keys",
+			runner: streamingRunner{},
+			keys:   []string{testKey},
+			want:   []string{"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate"},
+		},
+		{
 			name:   "plain runner",
 			runner: plainRunner{},
+			want:   []string{"query-post-run", "query-post-validate", "query-get-validate"},
+			absent: []string{"query-post-run-sse"},
+		},
+		{
+			name:   "plain runner with keys",
+			runner: plainRunner{},
+			keys:   []string{testKey},
 			want:   []string{"query-post-run", "query-post-validate", "query-get-validate"},
 			absent: []string{"query-post-run-sse"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := server.NewDefault("test", "localhost:8146")
+			s := server.NewDefault("test", "localhost:8146", server.WithKeys(tt.keys...))
 			api.RegisterQueryAPI(s.API(), "test", tt.runner, nil)
 
 			ops := spectest.Operations(t, s.API().OpenAPI())
@@ -67,6 +85,10 @@ func TestRegisterQueryAPI_SensorSpec(t *testing.T) {
 				assert.NotContains(t, op.Responses, "403", id)
 				assert.NotContains(t, op.Responses, "503", id)
 				assert.NotContains(t, op.Description, authorizerSentence, id)
+				if len(tt.keys) == 0 {
+					assert.NotContains(t, op.Responses, "401", id)
+					continue
+				}
 				spectest.AssertUnauthorized(t, op)
 			}
 		})

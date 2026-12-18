@@ -36,47 +36,65 @@ func TestGenerateOpenAPISpec(t *testing.T) {
 	require.Nil(t, err)
 }
 
-// TestGenerateOpenAPISpec_DeclaresSecurity pins that the query operations inherit the
-// document's Bearer requirement and only the info operations are declared open
+const testKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// queryOperationIDs are the operations RegisterDistributedQueryAPI registers
+var queryOperationIDs = []string{"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate"}
+
+// TestGenerateOpenAPISpec_DeclaresSecurity pins the security the spec declares: none without
+// keys or authorizer. With either, the query operations inherit the document's Bearer
+// requirement and only the info operations are declared open. Only an authorizer adds its
+// 403 and 503 to the query operations
 func TestGenerateOpenAPISpec_DeclaresSecurity(t *testing.T) {
-	oapi := New("localhost:8146", nil, nil).API().OpenAPI()
-
-	spectest.AssertSecurity(t, oapi)
-	assert.Contains(t, spectest.Operations(t, oapi), "query-post-run")
-}
-
-// operationByID returns the operation registered under id in the OpenAPI spec
-func operationByID(t *testing.T, oapi *huma.OpenAPI, id string) *huma.Operation {
-	t.Helper()
-	for _, item := range oapi.Paths {
-		for _, op := range []*huma.Operation{item.Get, item.Post, item.Put, item.Patch, item.Delete} {
-			if op != nil && op.OperationID == id {
-				return op
-			}
-		}
+	tests := []struct {
+		name       string
+		opts       []server.Option
+		secured    bool
+		authorizer bool
+	}{
+		{name: "without keys or authorizer"},
+		{name: "with keys", opts: []server.Option{server.WithKeys(testKey)}, secured: true},
+		{name: "with authorizer", opts: []server.Option{server.WithAuthorizer(rejectingAuthorizer{})}, secured: true, authorizer: true},
+		{
+			name:    "with keys and authorizer",
+			opts:    []server.Option{server.WithKeys(testKey), server.WithAuthorizer(rejectingAuthorizer{})},
+			secured: true, authorizer: true,
+		},
 	}
-	t.Fatalf("operation %q not found in spec", id)
-	return nil
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oapi := New("localhost:8146", nil, nil, tt.opts...).API().OpenAPI()
+			ops := spectest.Operations(t, oapi)
 
-// TestGenerateOpenAPISpec_QueryRoutesDeclareAuthorizationStatuses pins that generated clients
-// learn about the statuses the authorizer may answer with on every query operation, each
-// declared as huma declares an operation's errors
-func TestGenerateOpenAPISpec_QueryRoutesDeclareAuthorizationStatuses(t *testing.T) {
-	oapi := New("localhost:8146", nil, nil).API().OpenAPI()
-
-	for _, id := range []string{"query-post-run", "query-post-run-sse", "query-post-validate", "query-get-validate"} {
-		t.Run(id, func(t *testing.T) {
-			op := operationByID(t, oapi, id)
-			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
-				resp, ok := op.Responses[strconv.Itoa(status)]
-				require.True(t, ok, "status %d not declared", status)
-				assert.Equal(t, http.StatusText(status), resp.Description)
-				require.Len(t, resp.Content, 1)
-				require.Contains(t, resp.Content, "application/problem+json")
-				assert.Equal(t, spectest.ErrorModelRef, resp.Content["application/problem+json"].Schema.Ref)
+			if tt.secured {
+				spectest.AssertSecurity(t, oapi)
+			} else {
+				spectest.AssertNoSecurity(t, oapi)
+			}
+			for _, id := range queryOperationIDs {
+				require.Contains(t, ops, id)
+				if tt.authorizer {
+					assertAuthorizationStatuses(t, ops[id])
+					continue
+				}
+				assert.NotContains(t, ops[id].Responses, "403", id)
+				assert.NotContains(t, ops[id].Responses, "503", id)
 			}
 		})
+	}
+}
+
+// assertAuthorizationStatuses asserts that op declares every status the authorizer may answer
+// with, each as huma declares an operation's errors
+func assertAuthorizationStatuses(t *testing.T, op *huma.Operation) {
+	t.Helper()
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
+		resp, ok := op.Responses[strconv.Itoa(status)]
+		require.True(t, ok, "operation %s: status %d not declared", op.OperationID, status)
+		assert.Equal(t, http.StatusText(status), resp.Description)
+		require.Len(t, resp.Content, 1)
+		require.Contains(t, resp.Content, "application/problem+json")
+		assert.Equal(t, spectest.ErrorModelRef, resp.Content["application/problem+json"].Schema.Ref)
 	}
 }
 
@@ -271,6 +289,57 @@ func TestServer_WithAuthorizer_ScopesQueries(t *testing.T) {
 		require.Equal(t, http.StatusUnauthorized, resp.status)
 		assert.Empty(t, querier.queried)
 	})
+}
+
+// TestServer_WithKeysAndAuthorizer pins that the key check runs before the authorizer: a query
+// needs one of the keys as `Authorization: Bearer` and the identity the authorizer reads
+func TestServer_WithKeysAndAuthorizer(t *testing.T) {
+	querier := &recordingQuerier{queried: make(chan hosts.Hosts, 1)}
+	authorizer := headerAuthorizer{scopes: map[string]hosts.Hosts{"alice": {"h2"}}}
+	client := startServer(t, querier, server.WithKeys(testKey), server.WithAuthorizer(authorizer))
+
+	body, err := json.Marshal(query.Args{Query: "sip", Ifaces: "eth0", Format: "json", QueryHosts: "h1,h2,h3"})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name            string
+		key             string
+		principal       string
+		status          int
+		wwwAuthenticate string
+	}{
+		{name: "no key", principal: "alice", status: http.StatusUnauthorized, wwwAuthenticate: api.BearerScheme},
+		{name: "wrong key", key: testKey[1:] + "0", principal: "alice", status: http.StatusUnauthorized, wwwAuthenticate: api.BearerScheme},
+		{name: "key without principal", key: testKey, status: http.StatusUnauthorized},
+		{name: "key with unknown principal", key: testKey, principal: "mallory", status: http.StatusForbidden},
+		{name: "key with principal", key: testKey, principal: "alice", status: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, "http://unix"+api.QueryRoute, bytes.NewReader(body))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			if tt.key != "" {
+				req.Header.Set("Authorization", api.BearerScheme+" "+tt.key)
+			}
+			if tt.principal != "" {
+				req.Header.Set("X-Test-Principal", tt.principal)
+			}
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			_, err = io.Copy(io.Discard, resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			require.Equal(t, tt.status, resp.StatusCode)
+			assert.Equal(t, tt.wwwAuthenticate, resp.Header.Get("WWW-Authenticate"))
+			if tt.status != http.StatusOK {
+				assert.Empty(t, querier.queried)
+				return
+			}
+			assert.Equal(t, hosts.Hosts{"h2"}, receiveQueried(t, querier))
+		})
+	}
 }
 
 // TestServer_RejectedRequests_LeaveRateLimitUntouched pins that authorization runs before the

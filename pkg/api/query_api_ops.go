@@ -12,27 +12,27 @@ import (
 
 var queryTags = []string{"Query"}
 
-// authorizationErrors returns the statuses the authorization middleware answers with on the
-// query operations of a distributed API (see AuthorizationMiddleware). Declared on those
-// operations so that generated clients handle them. A fresh slice per call: huma appends to it
-// on registration
-func authorizationErrors() []int {
+// authorizerErrors returns the statuses the authorization middleware answers with on the query
+// operations of a distributed API, beyond the 401 every secured operation declares (see
+// AuthorizationMiddleware). Declared on those operations so that generated clients handle them.
+// A fresh slice per call: huma appends to it on registration
+func authorizerErrors() []int {
 	return []int{
-		http.StatusUnauthorized,
 		http.StatusForbidden,
 		http.StatusServiceUnavailable,
 	}
 }
 
 // authorizationDescription is appended to the description of the query operations of a
-// distributed API
-const authorizationDescription = "When an authorizer is configured, the request is answered with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before the query is validated or run."
+// distributed API with an authorizer
+const authorizationDescription = "The authorizer answers with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before the query is validated or run."
 
 const validationDescription = "Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them"
 
 // QueryMiddlewares are the operation middlewares of a distributed query API
 type QueryMiddlewares struct {
-	// Auth runs on every query operation, validation included
+	// Auth holds the authorization middlewares. They run on every query operation, validation
+	// included. If set, every query operation declares the statuses of the authorizer
 	Auth huma.Middlewares
 	// Run runs after Auth on the operations that run a query
 	Run huma.Middlewares
@@ -41,6 +41,18 @@ type QueryMiddlewares struct {
 // run returns the middlewares of the operations that run a query
 func (m QueryMiddlewares) run() huma.Middlewares {
 	return slices.Concat(m.Auth, m.Run)
+}
+
+// operation returns op with middlewares. If Auth is set, op declares the statuses of the
+// authorizer and appends authorizationDescription to its description after sep
+func (m QueryMiddlewares) operation(op huma.Operation, sep string, middlewares huma.Middlewares) huma.Operation {
+	op.Middlewares = middlewares
+	if len(m.Auth) == 0 {
+		return op
+	}
+	op.Description += sep + authorizationDescription
+	op.Errors = authorizerErrors()
+	return op
 }
 
 // RegisterQueryAPI registers the query endpoints of a sensor: validation, which needs no
@@ -64,23 +76,23 @@ func RegisterQueryAPI(a huma.API, caller string, querier query.Runner, middlewar
 }
 
 // RegisterDistributedQueryAPI registers the query endpoints of a distributed API. Every
-// operation runs the Auth middlewares and declares the statuses of the authorization
-// middleware. Validation requires the query hosts. The operations running a query run the
+// operation runs the Auth middlewares and, if there are any, declares the statuses of the
+// authorizer. Validation requires the query hosts. The operations running a query run the
 // Run middlewares after Auth
 func RegisterDistributedQueryAPI(a huma.API, caller string, qr SSEQueryRunner, middlewares QueryMiddlewares) {
 	huma.Register(a,
-		authorized(postValidateOperation(), ". ", middlewares.Auth),
+		middlewares.operation(postValidateOperation(), ". ", middlewares.Auth),
 		getBodyValidationHandler(distributedValidation),
 	)
 	huma.Register(a,
-		authorized(getValidateOperation(), ". ", middlewares.Auth),
+		middlewares.operation(getValidateOperation(), ". ", middlewares.Auth),
 		getParamsValidationHandler(distributedValidation),
 	)
 	huma.Register(a,
-		authorized(runOperation(), ". ", middlewares.run()),
+		middlewares.operation(runOperation(), ". ", middlewares.run()),
 		getBodyQueryRunnerHandler(caller, qr),
 	)
-	registerSSEQueryRoute(a, authorized(sseOperation(), "\n\n", middlewares.run()), caller, qr)
+	registerSSEQueryRoute(a, middlewares.operation(sseOperation(), "\n\n", middlewares.run()), caller, qr)
 }
 
 // distributedValidation rejects query args that name no hosts to query
@@ -99,15 +111,6 @@ func distributedValidation(args *query.Args) error {
 			},
 		},
 	}
-}
-
-// authorized returns op with middlewares, the statuses of the authorization middleware and
-// authorizationDescription appended to its description after sep
-func authorized(op huma.Operation, sep string, middlewares huma.Middlewares) huma.Operation {
-	op.Description += sep + authorizationDescription
-	op.Errors = authorizationErrors()
-	op.Middlewares = middlewares
-	return op
 }
 
 func postValidateOperation() huma.Operation {
