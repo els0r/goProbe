@@ -66,8 +66,6 @@ With at least one key configured, every operation except health, ready and info 
 - The OpenAPI documentation: `/openapi.yaml`, `/openapi.json`, `/docs` and `/schemas`.
 - `/metrics` and `/debug/pprof`. Restrict them at the network level.
 
-| Key | Meaning |
-|-|-|
 | Key | Flag | Environment | Meaning |
 |-|-|-|-|
 | `api.authn.keys` | `--api.authn.keys` | `API_AUTHN_KEYS` | List of keys |
