@@ -101,7 +101,7 @@ The clients send the key as-is over any transport. goProbe serves plain HTTP: wh
 
 ### Documentation
 
-The goProbe API is described by an OpenAPI 3.0.3 specification generated from the registered routes. A running goProbe serves it at `/openapi.yaml` (also `/openapi.json`) with interactive documentation at `/docs`, which offers "Authorize" for the Bearer key. The spec declares the `bearer` security scheme whether or not keys are configured, so a spec written to a file matches every deployment. The spec lists a `401` response on every operation that requires a key. To write the spec to a file without starting the capture, run:
+The goProbe API is described by an OpenAPI 3.0.3 specification generated from the registered routes. A running goProbe serves it at `/openapi.yaml` (also `/openapi.json`) with interactive documentation at `/docs`. Only with `api.authn` keys configured does the spec declare the `bearer` security scheme and a `401` response on every operation that requires a key, and only then does `/docs` offer "Authorize". `--openapi.spec-outfile` writes the spec of the given configuration, so pass the configuration whose keys the spec should reflect. To write the spec to a file without starting the capture, run:
 
 ```sh
 ./goProbe --config goprobe.yaml --openapi.spec-outfile goprobe_openapi.yaml
