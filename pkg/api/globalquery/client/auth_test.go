@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -237,19 +238,41 @@ func TestNewSSEFromConfig_Token_AuthenticatesScopedQueries(t *testing.T) {
 	require.NoError(t, err, "the token takes precedence over the key")
 }
 
-func TestClients_Credential_RefusesCleartextToRemoteHost(t *testing.T) {
-	credentials := map[string]client.Option{
-		"bearer token": client.WithBearerToken(validToken),
-		"API key":      client.WithAPIKey("legacy"),
+func TestClients_Credential_SentToRemoteHTTPHost(t *testing.T) {
+	credentials := map[string]struct {
+		opt  client.Option
+		want string
+	}{
+		"bearer token": {client.WithBearerToken(validToken), "Bearer " + validToken},
+		"API key":      {client.WithAPIKey("legacy"), "Bearer legacy"},
 	}
 	for credName, credential := range credentials {
 		for name, newRunner := range runners {
 			t.Run(credName+"/"+name, func(t *testing.T) {
-				start := time.Now()
-				_, err := runQuery(context.Background(), newRunner("query.example.com:8146", credential))
-				require.ErrorIs(t, err, client.ErrCleartextCredential)
-				assert.Less(t, time.Since(start), time.Second, "a refused request must not be retried")
+				rt := &authRecorder{}
+				// the request is answered by the recorder, so the response is not a valid query result
+				_, _ = runQuery(context.Background(), newRunner("query.example.com:8146", credential.opt, client.WithTransport(rt)))
+				assert.Equal(t, credential.want, rt.lastAuthorization())
 			})
 		}
 	}
+}
+
+// authRecorder answers every request with 401 without dialing and records its Authorization header
+type authRecorder struct {
+	mu   sync.Mutex
+	auth string
+}
+
+func (a *authRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
+	a.mu.Lock()
+	a.auth = r.Header.Get("Authorization")
+	a.mu.Unlock()
+	return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+}
+
+func (a *authRecorder) lastAuthorization() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.auth
 }

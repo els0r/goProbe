@@ -36,9 +36,9 @@ The file maps each host ID to the client configuration of its sensor:
 |-|-|
 | `addr` | Sensor API address (`host:port`, `http(s)://host:port` or `unix:/path`) |
 | `scheme` | `http` or `https`, if `addr` carries none |
-| `key` | API key, sent as `Authorization: Bearer <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)). Sent only over https, a unix socket or to a loopback address |
+| `key` | API key, sent as `Authorization: Bearer <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)). Sent as-is over any transport |
 | `key_file` | File holding the API key; surrounding whitespace is trimmed. Mutually exclusive with `key` |
-| `token` | Bearer token, sent as `Authorization: Bearer <token>` instead of the key. Sent only over https, a unix socket or to a loopback address |
+| `token` | Bearer token, sent as `Authorization: Bearer <token>` instead of the key. Sent as-is over any transport |
 | `timeout` | Request timeout |
 | `log` | Log every request |
 

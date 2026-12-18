@@ -102,22 +102,22 @@ func (s stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
 }
 
-func TestDefaultClient_Credential_RequiresProtectedConnection(t *testing.T) {
+func TestDefaultClient_Credential_SentToAnyOrigin(t *testing.T) {
 	credentials := []struct {
 		name string
 		opt  Option
+		want string
 	}{
-		{"bearer token", WithBearerToken("s3cr3t")},
-		{"API key", WithAPIKey("0123456789abcdef0123456789abcdef")},
+		{"bearer token", WithBearerToken("s3cr3t"), "Bearer s3cr3t"},
+		{"API key", WithAPIKey("0123456789abcdef0123456789abcdef"), "Bearer 0123456789abcdef0123456789abcdef"},
 	}
 	tests := []struct {
-		name      string
-		addr      string
-		expectErr bool
+		name string
+		addr string
 	}{
-		{name: "bare host:port defaults to http", addr: "query.example.com:8146", expectErr: true},
-		{name: "remote http", addr: "http://query.example.com:8146", expectErr: true},
-		{name: "remote http IP", addr: "http://192.0.2.10:8145", expectErr: true},
+		{name: "bare host:port defaults to http", addr: "query.example.com:8146"},
+		{name: "remote http", addr: "http://query.example.com:8146"},
+		{name: "remote http IP", addr: "http://192.0.2.10:8145"},
 		{name: "remote https", addr: "https://query.example.com:8146"},
 		{name: "unix socket", addr: "unix:/run/global-query.sock"},
 		{name: "loopback IPv4", addr: "http://127.0.0.1:8146"},
@@ -128,15 +128,9 @@ func TestDefaultClient_Credential_RequiresProtectedConnection(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(cred.name+"/"+tt.name, func(t *testing.T) {
 				stub := stubTransport{received: make(chan string, 1)}
-				err := get(t, NewDefault(tt.addr, cred.opt, WithTransport(stub)))
-				if tt.expectErr {
-					require.ErrorIs(t, err, ErrCleartextCredential)
-					assert.Empty(t, stub.received, "request was sent")
-					return
-				}
-				require.NoError(t, err)
+				require.NoError(t, get(t, NewDefault(tt.addr, cred.opt, WithTransport(stub))))
 				require.Len(t, stub.received, 1)
-				assert.NotEmpty(t, <-stub.received, "credential was not sent")
+				assert.Equal(t, cred.want, <-stub.received)
 			})
 		}
 	}

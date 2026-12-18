@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/els0r/goProbe/v4/cmd/gpctl/pkg/conf"
-	apiclient "github.com/els0r/goProbe/v4/pkg/api/client"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
@@ -101,20 +100,6 @@ func TestNewClient_KeyFile(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestNewClient_KeyFile_RefusesRemoteHTTP(t *testing.T) {
-	keyFile := filepath.Join(t.TempDir(), "client.key")
-	require.NoError(t, os.WriteFile(keyFile, []byte(testKey+"\n"), 0o400))
-
-	viper.Reset()
-	viper.Set(conf.GoProbeServerAddr, "http://192.0.2.10:8145")
-	viper.Set(conf.GoProbeServerKeyFile, keyFile)
-
-	c, err := newClient()
-	require.NoError(t, err)
-	_, err = c.Client().Get(c.NewURL("/status"))
-	require.ErrorIs(t, err, apiclient.ErrCleartextCredential)
 }
 
 func TestNewClient_MissingKeyFile(t *testing.T) {

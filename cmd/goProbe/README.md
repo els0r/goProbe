@@ -94,7 +94,7 @@ The clients present a key as follows:
 - `global-query`'s API client querier: `key` or `key_file` per sensor ([querier configuration](../global-query/README.md#api-client-querier-configuration)).
 - [gpctl](../gpctl/): `--server.key-file`.
 
-The clients send a key only over https, a unix socket or to a loopback address, and refuse a request that would send it in cleartext to a remote `http` address. goProbe serves plain HTTP: reach a remote sensor through a TLS-terminating reverse proxy and point the client at its `https://` address.
+The clients send the key as-is over any transport. goProbe serves plain HTTP: where the trust boundary requires it, protect the transport, e.g. with a TLS-terminating reverse proxy or ingress, and point the client at its `https://` address.
 
 ### Documentation
 
