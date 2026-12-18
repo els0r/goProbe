@@ -34,8 +34,8 @@ The file maps each host ID to the client configuration of its sensor:
 
 | Key | Meaning |
 |-|-|
-| `addr` | Sensor API address (`host:port`, `http(s)://host:port` or `unix:/path`) |
-| `scheme` | `http` or `https`, if `addr` carries none |
+| `addr` | Sensor API address (`host:port`, `http://host:port`, `https://host:port` or `unix:/path`). A TLS sensor needs `https://` in `addr` or in `scheme` |
+| `scheme` | `http://` or `https://`, including the `://`; default `http://`. Ignored if `addr` carries a scheme. `scheme: https` is not valid |
 | `key` | API key, sent as `Authorization: Bearer <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)). Sent as-is over any transport |
 | `key_file` | File holding the API key; surrounding whitespace is trimmed. Mutually exclusive with `key` |
 | `token` | Bearer token, sent as `Authorization: Bearer <token>` instead of the key. Sent as-is over any transport |
