@@ -172,3 +172,13 @@ jobs:
         context: ./frontend/goquery-ui
         push: false
         platforms: linux/amd64,linux/arm64,linux/arm/v7
+
+    - name: Load the runner's platform from the build cache
+      uses: docker/build-push-action@v6
+      with:
+        context: ./frontend/goquery-ui
+        load: true
+        tags: goprobe/frontend:ci
+
+    - name: Check the listen address
+      run: frontend/goquery-ui/scripts/test-listen-addr.sh goprobe/frontend:ci

@@ -60,7 +60,8 @@ make docker-build # build Caddy image locally
 
 ### Listen address & exposure
 
-Caddy's bind address is set by `GQ_LISTEN_ADDR` (host:port). The image is
+Caddy's bind address is set by `GQ_LISTEN_ADDR` (host:port; IPv6 in brackets,
+e.g. `[::1]:5137`). The container exits if the value is malformed. The image is
 **secure by default**: it binds `127.0.0.1:5137` (loopback only), so the UI is
 not exposed on any external interface unless you opt in.
 
