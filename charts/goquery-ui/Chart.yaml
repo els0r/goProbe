@@ -9,11 +9,11 @@ description: |
 type: application
 
 # Chart's own semver — bump on chart changes.
-version: 0.1.5
+version: 0.1.6
 
 # Version of the goprobe/frontend image this chart was validated against.
 # image.tag defaults to this value.
-appVersion: "4.2.13"
+appVersion: "4.2.14"
 
 home: https://github.com/els0r/goProbe
 sources:
