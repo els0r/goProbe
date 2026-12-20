@@ -37,6 +37,9 @@ func init() {
 type APIClientQuerier struct {
 	APIEndpoints  map[string]*client.Config `json:"endpoints" yaml:"endpoints"`
 	MaxConcurrent int                       `json:"max_concurrent" yaml:"max_concurrent"`
+
+	// sensorNames maps each host ID to the name of its sensor (see nameSensors)
+	sensorNames map[hosts.ID]hosts.ID
 }
 
 // one CPU can handle more than one client call at a time
@@ -61,7 +64,13 @@ func New(cfgPath string) (*APIClientQuerier, error) {
 		}
 	}()
 
-	err = yaml.NewDecoder(f).Decode(a.APIEndpoints)
+	// the document keeps the order of the endpoints, which the map does not
+	var doc yaml.Node
+	err = yaml.NewDecoder(f).Decode(&doc)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read in config: %w", err)
+	}
+	err = doc.Decode(a.APIEndpoints)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read in config: %w", err)
 	}
@@ -76,7 +85,45 @@ func New(cfgPath string) (*APIClientQuerier, error) {
 			return nil, fmt.Errorf("endpoint %s: %w", host, err)
 		}
 	}
+	a.sensorNames = nameSensors(mappingKeys(&doc), a.APIEndpoints)
 	return a, nil
+}
+
+// mappingKeys returns the keys of the mapping doc holds, in the order of the document
+func mappingKeys(doc *yaml.Node) (keys []string) {
+	for _, root := range doc.Content {
+		for i := 0; i < len(root.Content); i += 2 {
+			keys = append(keys, root.Content[i].Value)
+		}
+	}
+	return keys
+}
+
+// nameSensors maps each host ID to the name of its sensor: the first of hostIDs with the
+// same endpoint
+func nameSensors(hostIDs []hosts.ID, endpoints map[hosts.ID]*client.Config) map[hosts.ID]hosts.ID {
+	names := make(map[hosts.ID]hosts.ID, len(hostIDs))
+	nameOf := make(map[client.Config]hosts.ID, len(hostIDs))
+	for _, id := range hostIDs {
+		endpoint := endpointOf(endpoints[id])
+		if _, named := nameOf[endpoint]; !named {
+			nameOf[endpoint] = id
+		}
+		names[id] = nameOf[endpoint]
+	}
+	return names
+}
+
+// endpointOf returns the part of cfg that decides which sensor answers. Configs that differ
+// in nothing but the timeout and logging of their requests reach the same sensor
+func endpointOf(cfg *client.Config) client.Config {
+	if cfg == nil {
+		return client.Config{}
+	}
+	endpoint := *cfg
+	endpoint.RequestTimeout = 0
+	endpoint.Log = false
+	return endpoint
 }
 
 // SetMaxConcurrent guides how many hosts are contacted to run queries concurrently. In most cases,
@@ -134,7 +181,8 @@ func (a *APIClientQuerier) prepareQueries(ctx context.Context, hostList hosts.Ho
 	return workloads, keepaliveChan
 }
 
-// AllHosts returns a list of all hosts / targets available to the querier
+// AllHosts returns a list of all hosts / targets available to the querier. A sensor with several
+// host IDs is listed under each of them, since a scope matches host IDs. Query counts it once
 func (a *APIClientQuerier) AllHosts() (hostList hosts.Hosts, err error) {
 	hostList = make(hosts.Hosts, 0, len(a.APIEndpoints))
 	for host := range a.APIEndpoints {
@@ -144,9 +192,31 @@ func (a *APIClientQuerier) AllHosts() (hostList hosts.Hosts, err error) {
 	return
 }
 
+// uniqueSensors returns the name of each sensor in hostList once, in order of first occurrence.
+// A host ID without an endpoint is its own name
+func (a *APIClientQuerier) uniqueSensors(hostList hosts.Hosts) hosts.Hosts {
+	seen := make(map[hosts.ID]struct{}, len(hostList))
+	unique := make(hosts.Hosts, 0, len(hostList))
+	for _, id := range hostList {
+		name, known := a.sensorNames[id]
+		if !known {
+			name = id
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		unique = append(unique, name)
+	}
+	return unique
+}
+
 // Query takes query workloads from the internal workloads channel, runs them, and returns a channel from which
-// the results can be read and a channel from which keepalive signals can be read
+// the results can be read and a channel from which keepalive signals can be read. A sensor given
+// by several of its host IDs is queried once
 func (a *APIClientQuerier) Query(ctx context.Context, hosts hosts.Hosts, args *query.Args) (<-chan *results.Result, <-chan struct{}) {
+	hosts = a.uniqueSensors(hosts)
+
 	out := make(chan *results.Result, a.MaxConcurrent)
 
 	workloads, keepaliveChan := a.prepareQueries(ctx, hosts, args)

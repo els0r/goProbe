@@ -1,11 +1,17 @@
 package apiclient
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/els0r/goProbe/v4/pkg/api/goprobe/client"
+	"github.com/els0r/goProbe/v4/pkg/distributed/hosts"
+	"github.com/els0r/goProbe/v4/pkg/query"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,6 +104,86 @@ func TestNew_ValidatesEndpoints(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+		})
+	}
+}
+
+func TestQuery_SameEndpoint_QueriedOnceUnderFirstHostID(t *testing.T) {
+	// the sensor rejects every query, so that each result carries the host ID it was queried under
+	sensor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(sensor.Close)
+	addr := sensor.Listener.Addr().String()
+
+	tests := []struct {
+		name     string
+		cfg      string
+		hosts    hosts.Hosts
+		expected []string
+	}{
+		{
+			name:     "YAML alias",
+			cfg:      "sensor-b: &b\n  addr: ADDR\nsensor-a: *b\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-b"},
+		},
+		{
+			name:     "identical entries",
+			cfg:      "sensor-b: {addr: ADDR, key: k}\nsensor-a: {addr: ADDR, key: k}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-b"},
+		},
+		{
+			name:     "entries differing in timeout and log",
+			cfg:      "sensor-b: &b {addr: ADDR, timeout: 10s}\nsensor-a: {<<: *b, timeout: 5s, log: true}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-b"},
+		},
+		{
+			name:     "only the second host ID",
+			cfg:      "sensor-b: &b {addr: ADDR}\nsensor-a: *b\n",
+			hosts:    hosts.Hosts{"sensor-a"},
+			expected: []string{"sensor-b"},
+		},
+		{
+			name:     "repeated and unknown host IDs",
+			cfg:      "sensor-a: {addr: ADDR}\n",
+			hosts:    hosts.Hosts{"sensor-a", "unknown", "sensor-a", "unknown"},
+			expected: []string{"sensor-a", "unknown"},
+		},
+		{
+			name:     "different addresses",
+			cfg:      "sensor-b: &b {addr: ADDR}\nsensor-a: {<<: *b, addr: ADDR/prefix}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-a", "sensor-b"},
+		},
+		{
+			name:     "different keys on one address",
+			cfg:      "sensor-b: {addr: ADDR, key: k1}\nsensor-a: {addr: ADDR, key: k2}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-a", "sensor-b"},
+		},
+		{
+			name:     "different tokens on one address",
+			cfg:      "sensor-b: {addr: ADDR, token: t1}\nsensor-a: {addr: ADDR, token: t2}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-a", "sensor-b"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "querier.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(tt.cfg, "ADDR", addr)), 0o600))
+			q, err := New(path)
+			require.NoError(t, err)
+
+			resChan, _ := q.Query(t.Context(), tt.hosts, &query.Args{KeepAlive: time.Second})
+			var queried []string
+			for res := range resChan {
+				queried = append(queried, res.Hostname)
+			}
+			assert.ElementsMatch(t, tt.expected, queried)
 		})
 	}
 }

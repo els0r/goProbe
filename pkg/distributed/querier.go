@@ -14,6 +14,9 @@ type Querier interface {
 	// which the results can be read. In addition, keepalives are sent via a second channel.
 	// It is the responsibility of the implementing type to close the channels.
 	// This may become a requirement through the interface definitions in future versions.
+	//
+	// Results are added up, so a sensor that queryHosts names by several host IDs must be
+	// queried once.
 	Query(ctx context.Context, queryHosts hosts.Hosts, args *query.Args) (<-chan *results.Result, <-chan struct{})
 }
 
