@@ -44,7 +44,7 @@ The file maps each host ID to the client configuration of its sensor:
 
 A missing `addr`, a `scheme` other than `http` or `https`, or a `key_file` that is missing, unreadable, empty or holds more than one line (such as a sensor key list), or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
 
-A sensor can have several host IDs: entries with the same `addr`, `scheme` and credential are one sensor. A query reaches it once, however many of its host IDs are requested, with the `timeout` and `log` of its first entry in the file. If the query fails, the error is reported under that first host ID. Entries that differ in `addr`, `scheme` or credential are separate sensors and their results are added up, so give every entry of a sensor the same ones, e.g. with a YAML alias.
+A sensor can have several host IDs: entries with the same `addr`, `scheme` and credential are one sensor, however they spell them (`scheme: http`, no `scheme` and an `addr` starting with `http://` are the same). A query reaches it once, however many of its host IDs are requested. Of the requested host IDs, the first in the file provides the `timeout` and `log` of the request and the host ID an error is reported under. Entries that differ in `addr`, `scheme` or credential are separate sensors and their results are added up, so give every entry of a sensor the same ones, e.g. with a YAML alias.
 
 goquery-ui needs a second host ID where the first is a name: its details panels query a sensor by the `host_id` found in the result rows.
 
@@ -55,7 +55,7 @@ sensor-a: &sensor-a
 0123456789abcdef0123456789abcdef: *sensor-a # the host_id in sensor-a's result rows
 ```
 
-With an [authorizer](#authorization), the **scope** matches host IDs, not sensors: it has to list each host ID the caller may use. Errors name a sensor by its first host ID, also if the scope lists only another one.
+With an [authorizer](#authorization), the **scope** matches host IDs, not sensors: it has to list each host ID the caller may use. Errors name a sensor by a host ID of the scope.
 
 An example configuration for the API Client Querier is available under [global-query-api-client-querier-example-config.yaml](../../examples/config/global-query-api-client-querier-example-config.yaml).
 

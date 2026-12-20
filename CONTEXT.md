@@ -72,7 +72,7 @@ Relationships:
 - A **Scoped query** reaches only the **Host IDs** in its **Scope**; the others
   are dropped silently and never appear in the result.
 - A sensor has one or more **Host IDs**. A query counts it once and reports its
-  errors under the first one configured; a **Scope** matches each **Host ID** on
+  errors under the first configured of the requested **Host IDs**; a **Scope** matches each **Host ID** on
   its own.
 
 Flagged ambiguities:

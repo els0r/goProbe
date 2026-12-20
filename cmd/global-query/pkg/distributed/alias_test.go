@@ -147,7 +147,7 @@ func TestAliasedSensors_CountedOnce(t *testing.T) {
 	}
 }
 
-func TestAliasedSensors_UnreachableReportedOnceByName(t *testing.T) {
+func TestAliasedSensors_UnreachableReportedOnceUnderRequestedHostID(t *testing.T) {
 	tests := []struct {
 		name       string
 		queryHosts string
@@ -166,7 +166,7 @@ func TestAliasedSensors_UnreachableReportedOnceByName(t *testing.T) {
 		{
 			name:       "alias",
 			queryHosts: aliasA,
-			statuses:   map[string]types.Status{nameA: types.StatusError},
+			statuses:   map[string]types.Status{aliasA: types.StatusError},
 		},
 	}
 	for _, tt := range tests {
@@ -229,6 +229,38 @@ func TestAliasedSensors_ScopeMatchesHostIDs(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, uint64(10), res.Summary.Totals.BytesRcvd)
 				assert.Equal(t, int64(1), sensorA.queries.Load())
+			})
+		}
+	}
+}
+
+// TestAliasedSensors_ScopedErrorStaysInScope pins that an unreachable sensor is reported under
+// a host ID of the scope, not under one the scope leaves out
+func TestAliasedSensors_ScopedErrorStaysInScope(t *testing.T) {
+	tests := []struct {
+		name       string
+		allowed    []hosts.ID
+		queryHosts string
+		reported   string
+	}{
+		{name: "any, alias in scope", allowed: []hosts.ID{aliasA}, queryHosts: types.AnySelector, reported: aliasA},
+		{name: "name and alias, alias in scope", allowed: []hosts.ID{aliasA}, queryHosts: nameA + "," + aliasA, reported: aliasA},
+		{name: "any, both in scope", allowed: []hosts.ID{aliasA, nameA}, queryHosts: types.AnySelector, reported: nameA},
+	}
+	for _, tt := range tests {
+		for _, mode := range runModes {
+			t.Run(tt.name+"/"+mode.name, func(t *testing.T) {
+				qr := newAliasedRunner(t, unusedAddr(t), startStubSensor(t, nameB, aliasB, 1).addr, WithScopeEnforcement())
+
+				args := baseArgs()
+				args.QueryHosts = tt.queryHosts
+				args.KeepAlive = time.Second // the SSE client does not retry a refused connection
+
+				res, err := mode.run(qr, scopedCtx(&mockScope{principal: "alice", allowed: tt.allowed}), args)
+				require.NoError(t, err)
+
+				require.Len(t, res.HostsStatuses, 1)
+				assert.Equal(t, types.StatusError, res.HostsStatuses[tt.reported].Code)
 			})
 		}
 	}

@@ -108,7 +108,7 @@ func TestNew_ValidatesEndpoints(t *testing.T) {
 	}
 }
 
-func TestQuery_SameEndpoint_QueriedOnceUnderFirstHostID(t *testing.T) {
+func TestQuery_SameEndpoint_QueriedOnceUnderFirstRequestedHostID(t *testing.T) {
 	// the sensor rejects every query, so that each result carries the host ID it was queried under
 	sensor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
@@ -144,7 +144,37 @@ func TestQuery_SameEndpoint_QueriedOnceUnderFirstHostID(t *testing.T) {
 			name:     "only the second host ID",
 			cfg:      "sensor-b: &b {addr: ADDR}\nsensor-a: *b\n",
 			hosts:    hosts.Hosts{"sensor-a"},
+			expected: []string{"sensor-a"},
+		},
+		{
+			name:     "default and explicit scheme",
+			cfg:      "sensor-b: {addr: ADDR}\nsensor-a: {addr: ADDR, scheme: http}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
 			expected: []string{"sensor-b"},
+		},
+		{
+			name:     "scheme spellings",
+			cfg:      "sensor-b: {addr: ADDR, scheme: HTTP}\nsensor-a: {addr: ADDR, scheme: \"http://\"}\nsensor-c: {addr: \"http://ADDR\", scheme: https}\nsensor-d: {addr: ADDR/}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b", "sensor-c", "sensor-d"},
+			expected: []string{"sensor-b"},
+		},
+		{
+			name:     "different schemes",
+			cfg:      "sensor-b: {addr: ADDR}\nsensor-a: {addr: ADDR, scheme: https}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-a", "sensor-b"},
+		},
+		{
+			name:     "token takes precedence over key",
+			cfg:      "sensor-b: {addr: ADDR, token: t, key: k1}\nsensor-a: {addr: ADDR, token: t, key: k2}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-b"},
+		},
+		{
+			name:     "host IDs from a merge at the root",
+			cfg:      "<<: {sensor-b: {addr: ADDR}, sensor-a: {addr: ADDR}}\n",
+			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
+			expected: []string{"sensor-a"},
 		},
 		{
 			name:     "repeated and unknown host IDs",
@@ -186,4 +216,27 @@ func TestQuery_SameEndpoint_QueriedOnceUnderFirstHostID(t *testing.T) {
 			assert.ElementsMatch(t, tt.expected, queried)
 		})
 	}
+}
+
+func TestQuery_EndpointsSetInCode_QueriedOnce(t *testing.T) {
+	sensor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(sensor.Close)
+	addr := sensor.Listener.Addr().String()
+
+	q := &APIClientQuerier{
+		APIEndpoints: map[string]*client.Config{
+			"sensor-a": {Addr: addr},
+			"sensor-b": {Addr: addr, RequestTimeout: time.Second},
+		},
+		MaxConcurrent: 2,
+	}
+
+	resChan, _ := q.Query(t.Context(), hosts.Hosts{"sensor-b", "sensor-a"}, &query.Args{KeepAlive: time.Second})
+	var queried []string
+	for res := range resChan {
+		queried = append(queried, res.Hostname)
+	}
+	assert.Equal(t, []string{"sensor-b"}, queried)
 }

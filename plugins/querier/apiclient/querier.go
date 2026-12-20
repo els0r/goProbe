@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sync"
 
 	"log/slog"
 
+	"github.com/els0r/goProbe/v4/pkg/api"
 	gqclient "github.com/els0r/goProbe/v4/pkg/api/globalquery/client"
 
 	"github.com/els0r/goProbe/v4/pkg/api/goprobe/client"
@@ -38,8 +40,9 @@ type APIClientQuerier struct {
 	APIEndpoints  map[string]*client.Config `json:"endpoints" yaml:"endpoints"`
 	MaxConcurrent int                       `json:"max_concurrent" yaml:"max_concurrent"`
 
-	// sensorNames maps each host ID to the name of its sensor (see nameSensors)
-	sensorNames map[hosts.ID]hosts.ID
+	// configOrder holds the position of each host ID in the config file. It is filled by New
+	// and decides only under which of its requested host IDs a sensor is reported
+	configOrder map[hosts.ID]int
 }
 
 // one CPU can handle more than one client call at a time
@@ -85,12 +88,15 @@ func New(cfgPath string) (*APIClientQuerier, error) {
 			return nil, fmt.Errorf("endpoint %s: %w", host, err)
 		}
 	}
-	a.sensorNames = nameSensors(mappingKeys(&doc), a.APIEndpoints)
+	a.configOrder = make(map[hosts.ID]int, len(a.APIEndpoints))
+	for i, id := range mappingKeys(&doc) {
+		a.configOrder[id] = i
+	}
 	return a, nil
 }
 
-// mappingKeys returns the keys of the mapping doc holds, in the order of the document
-func mappingKeys(doc *yaml.Node) (keys []string) {
+// mappingKeys returns the keys the mapping in doc spells out, in the order of the document
+func mappingKeys(doc *yaml.Node) (keys []hosts.ID) {
 	for _, root := range doc.Content {
 		for i := 0; i < len(root.Content); i += 2 {
 			keys = append(keys, root.Content[i].Value)
@@ -99,31 +105,37 @@ func mappingKeys(doc *yaml.Node) (keys []string) {
 	return keys
 }
 
-// nameSensors maps each host ID to the name of its sensor: the first of hostIDs with the
-// same endpoint
-func nameSensors(hostIDs []hosts.ID, endpoints map[hosts.ID]*client.Config) map[hosts.ID]hosts.ID {
-	names := make(map[hosts.ID]hosts.ID, len(hostIDs))
-	nameOf := make(map[client.Config]hosts.ID, len(hostIDs))
-	for _, id := range hostIDs {
-		endpoint := endpointOf(endpoints[id])
-		if _, named := nameOf[endpoint]; !named {
-			nameOf[endpoint] = id
-		}
-		names[id] = nameOf[endpoint]
-	}
-	return names
+// endpoint identifies the sensor that answers the requests of a client.Config
+type endpoint struct {
+	scheme, addr, credential string
+
+	// hostID is set for a host ID without an endpoint, which is a sensor of its own
+	hostID hosts.ID
 }
 
-// endpointOf returns the part of cfg that decides which sensor answers. Configs that differ
-// in nothing but the timeout and logging of their requests reach the same sensor
-func endpointOf(cfg *client.Config) client.Config {
-	if cfg == nil {
-		return client.Config{}
+// endpointOf returns the endpoint host ID id is configured with. It follows the client:
+// a scheme carried by the address wins over the configured one, http is the default and
+// the token wins over the key. The timeout and logging of requests do not tell sensors apart
+func (a *APIClientQuerier) endpointOf(id hosts.ID) endpoint {
+	cfg, exists := a.APIEndpoints[id]
+	if !exists {
+		return endpoint{hostID: id}
 	}
-	endpoint := *cfg
-	endpoint.RequestTimeout = 0
-	endpoint.Log = false
-	return endpoint
+	if cfg == nil {
+		return endpoint{}
+	}
+	scheme, addr := api.ExtractSchemeAddr(cfg.Addr)
+	if scheme == "" {
+		scheme = api.NormalizeScheme(cfg.Scheme)
+	}
+	if scheme == "" {
+		scheme = api.SchemeHTTP
+	}
+	credential := cfg.Token
+	if credential == "" {
+		credential = cfg.Key
+	}
+	return endpoint{scheme: scheme, addr: path.Clean(addr), credential: credential}
 }
 
 // SetMaxConcurrent guides how many hosts are contacted to run queries concurrently. In most cases,
@@ -192,28 +204,38 @@ func (a *APIClientQuerier) AllHosts() (hostList hosts.Hosts, err error) {
 	return
 }
 
-// uniqueSensors returns the name of each sensor in hostList once, in order of first occurrence.
-// A host ID without an endpoint is its own name
+// uniqueSensors returns one host ID for each sensor in hostList, in order of first occurrence:
+// of the listed host IDs of a sensor, the first in the config file. Host IDs the config file
+// does not spell out (a YAML merge, endpoints set in code) rank after the others, in the
+// order of hostList
 func (a *APIClientQuerier) uniqueSensors(hostList hosts.Hosts) hosts.Hosts {
-	seen := make(map[hosts.ID]struct{}, len(hostList))
 	unique := make(hosts.Hosts, 0, len(hostList))
+	position := make(map[endpoint]int, len(hostList))
 	for _, id := range hostList {
-		name, known := a.sensorNames[id]
-		if !known {
-			name = id
-		}
-		if _, ok := seen[name]; ok {
+		sensor := a.endpointOf(id)
+		i, listed := position[sensor]
+		if !listed {
+			position[sensor] = len(unique)
+			unique = append(unique, id)
 			continue
 		}
-		seen[name] = struct{}{}
-		unique = append(unique, name)
+		if a.configuredBefore(id, unique[i]) {
+			unique[i] = id
+		}
 	}
 	return unique
 }
 
+// configuredBefore reports whether the config file spells out host ID a before host ID b
+func (a *APIClientQuerier) configuredBefore(idA, idB hosts.ID) bool {
+	posA, okA := a.configOrder[idA]
+	posB, okB := a.configOrder[idB]
+	return okA && (!okB || posA < posB)
+}
+
 // Query takes query workloads from the internal workloads channel, runs them, and returns a channel from which
 // the results can be read and a channel from which keepalive signals can be read. A sensor given
-// by several of its host IDs is queried once
+// by several of its host IDs is queried once and reported under one of them (see uniqueSensors)
 func (a *APIClientQuerier) Query(ctx context.Context, hosts hosts.Hosts, args *query.Args) (<-chan *results.Result, <-chan struct{}) {
 	hosts = a.uniqueSensors(hosts)
 
