@@ -165,10 +165,11 @@ If `golangci-lint` is unavailable, at minimum run `go test` and `go vet` for tou
 - Keep tests deterministic unless explicitly e2e/integration by design
 
 ## Writing: Outcomes, Not History
-Applies to docs, PR descriptions, commit messages and code comments.
+Applies to docs, issues, PR descriptions, commit messages and code comments.
 - State the current behaviour and what the reader must do.
 - No prior-state narration ("previously", "now", "instead of", "anyway") and no old-to-new mapping tables.
 - Migration steps only when the reader must perform them, written as actions.
+- Issues and PR descriptions are specifications: they state the outcome in place once the work is merged (behaviour, scope, acceptance) and the rationale a reviewer needs to judge it. They omit the process story: what was considered and dropped, drafts, corrections made along the way, "fixed in this revision" remarks. A reader who was not in the conversation must lose nothing by their absence.
 - PR descriptions state the outcome; narration (the path taken, alternatives tried, verification runs, review notes) goes in PR comments. Squash merges make the description the commit message.
 - No backwards-compatibility shims, notes or promises unless a named consumer depends on them.
 - Exceptions: ADRs record context and rejected alternatives; a fix's commit message names the defect it removes; a breaking change states what users must change.
