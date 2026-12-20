@@ -49,7 +49,7 @@ identifiers exist for a sensor and they are not interchangeable.
 
 - **Hostname** — the name a sensor reports about itself, `host` in result rows.
   A display label that can change at any time. Never an authorization input.
-  The querier config can record it per sensor (`hostname:`); a query's host
+  The querier config can record it per sensor (`host:`); a query's host
   list may then name the sensor by it.
 
 - **Principal** — the opaque, non-secret identity of the caller. Used for audit

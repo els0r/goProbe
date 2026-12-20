@@ -59,7 +59,7 @@ querier config are keyed by it.
 
 **Registry.** The querier config is the registry until sensors check in: one
 entry per sensor, keyed by host ID, with the client settings and an optional
-`hostname`. The literal `UNKNOWN`, which a sensor reports when it cannot derive
+`host`, the sensor's hostname. The literal `UNKNOWN`, which a sensor reports when it cannot derive
 an ID, is refused as a key at startup.
 
 **Verification.** The query runner checks every sensor result before it is
@@ -82,8 +82,8 @@ taken as that host ID. Hostnames need not be unique.
 **Results.** Rows are not rewritten: `host` is the hostname the sensor reports
 at query time. `hosts_statuses` is written by `global-query` with one entry per
 queried host ID, keyed by host ID for answers and failures; the map a sensor
-sends is discarded. Each entry carries the registered hostname where there is
-one. When the reported hostname differs from the registered one,
+sends is discarded. Each entry carries the registered hostname as `host` where
+there is one. When the reported hostname differs from the registered one,
 `global-query` logs a warning with the host ID and both names.
 
 ## Consequences
@@ -95,7 +95,7 @@ one. When the reported hostname differs from the registered one,
   returns an error until its entry is rekeyed by machine ID. The error states
   the ID to use. Alias entries are removed. Whatever feeds the authorizer has
   to supply machine IDs.
-- Config keys are opaque. The `hostname` field is what keeps queries and the
+- Config keys are opaque. The `host` field is what keeps queries and the
   hosts panel readable.
 - The registered hostname is a hand-kept copy of a sensor fact. After a rename
   the old name still selects the sensor and its rows show the new one until
