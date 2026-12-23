@@ -46,7 +46,7 @@ A missing `addr`, a `scheme` other than `http` or `https`, or a `key_file` that 
 
 A sensor can have several host IDs: entries with the same `addr`, `scheme` and credential are one sensor, however they spell them (`scheme: http`, no `scheme` and an `addr` starting with `http://` are the same). A query reaches it once, however many of its host IDs are requested. Of the requested host IDs, the first in the file provides the `timeout` and `log` of the request and the host ID an error is reported under. Entries that differ in `addr`, `scheme` or credential are separate sensors and their results are added up, so give every entry of a sensor the same ones, e.g. with a YAML alias.
 
-goquery-ui needs a second host ID where the first is a name: its details panels query a sensor by the `host_id` found in the result rows.
+goquery-ui needs a second host ID where the first is a name: its details panels query a sensor by the `host_id` found in the result rows. It changes when the sensor's operating system is reinstalled; see [Host ID](../goProbe/README.md#host-id) for where it comes from.
 
 ```yaml
 sensor-a: &sensor-a
