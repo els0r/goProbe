@@ -42,12 +42,15 @@ Keep them straight — they bump different fields and fire on different events.
 Language for scoping `global-query` results to what a caller may see. Two
 identifiers exist for a sensor and they are not interchangeable.
 
-- **Host ID** — the operator-chosen identifier under which `global-query` knows
-  a sensor. The only identifier authorization uses.
-  _Avoid_: endpoint key, host name.
+- **Host ID** — the identity of a sensor: its machine ID, which the sensor
+  derives itself and reports as `host_id` in result rows. `global-query` knows a
+  sensor under it and it is the only identifier authorization uses.
+  _Avoid_: endpoint key, host name, machine ID as a separate term.
 
-- **Hostname** — what a sensor reports about itself; it appears in result rows.
-  Never an authorization input.
+- **Hostname** — the name a sensor reports about itself, `host` in result rows.
+  A display label that can change at any time. Never an authorization input.
+  The querier config can record it per sensor (`host:`); a query's host
+  list may then name the sensor by it.
 
 - **Principal** — the opaque, non-secret identity of the caller. Used for audit
   only, never for the authorization decision.
@@ -71,9 +74,14 @@ Relationships:
 - A **Scope** belongs to one **Principal** and contains zero or more **Host IDs**.
 - A **Scoped query** reaches only the **Host IDs** in its **Scope**; the others
   are dropped silently and never appear in the result.
-- A sensor has one or more **Host IDs**. A query counts it once and reports its
-  errors under the first configured of the requested **Host IDs**; a **Scope** matches each **Host ID** on
-  its own.
+- A sensor has exactly one **Host ID**. A result whose rows claim another one
+  is dropped and reported as an error under the **Host ID** it was queried
+  under.
+- A **Hostname** in a query's host list selects the **Host IDs** registered
+  with it, before the **Scope** narrows the list. It never widens a query, and
+  it need not be unique.
+- A result row always shows the **Hostname** the sensor reports, also where it
+  differs from the registered one.
 
 Flagged ambiguities:
 
@@ -81,6 +89,8 @@ Flagged ambiguities:
   not a goProbe concept. How principals group is internal to an **Authorizer**.
 - "host" was used for both **Host ID** and **Hostname** — resolved: these are
   distinct namespaces and can differ for the same sensor.
+- "Host ID" was used for an operator-chosen config key — resolved: it is the
+  sensor's machine ID. An operator registers it, they do not choose it.
 
 ## Query attributes
 
