@@ -80,7 +80,8 @@ not exposed on any external interface unless you opt in.
 ## Using the UI
 
 - Time range: quick presets (5m…30d) or set exact From/To.
-- Hosts Query: free text filter (sets `query_hosts`).
+- Hosts Query: free text filter (sets `query_hosts`). With global-query's `string` resolver it takes host IDs (machine IDs) and registered hostnames.
+- Hosts panels: list each queried host ID, named by the hostname its rows report, else by the `host` registered for it in global-query's querier config, else by the ID itself. Detail queries select the sensor by `host_id`.
 - Interfaces: comma-separated list (sets `ifaces`).
 - Attributes: choose which columns to group by (leave blank for all).
 - Condition: free text filter (ANDs expressions like `proto=TCP and (dport=80 or dport=443)`).

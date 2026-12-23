@@ -8,6 +8,7 @@ import {
 } from '../theme'
 import { getGlobalQueryClient, setGlobalQueryBaseUrl } from '../api/client'
 import { QueryRunner } from '../query/runner'
+import { hostNamesById } from '../query/hostNames'
 import { structuralKey, isDirty, runButtonState } from '../query/autoRun'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { useQueryRunner } from '../query/useQueryRunner'
@@ -856,13 +857,10 @@ export default function App() {
                 multiline
                 value={(() => {
                   const statusEntries = Object.entries(hostsStatuses || {})
-                  const nameById: Record<string, string> = {}
-                  for (const r of rows) {
-                    if (r.host_id && r.host) nameById[r.host_id] = r.host
-                  }
+                  const names = hostNamesById(rows, hostsStatuses)
                   const hostNames: string[] =
                     statusEntries.length > 0
-                      ? statusEntries.map(([id]) => nameById[id] || id)
+                      ? statusEntries.map(([id]) => names.get(id) || id)
                       : Array.from(new Set(rows.map((r) => r.host).filter((h): h is string => !!h)))
                   const hostsCount = hostOkCount + hostErrorCount
                   const errors = hostErrorCount
@@ -1109,16 +1107,13 @@ export default function App() {
                           </div>
                         )
                       }
-                      const nameById: Record<string, string> = {}
-                      for (const r of rows) {
-                        if (r.host_id && r.host) nameById[r.host_id] = r.host
-                      }
+                      const names = hostNamesById(rows, hostsStatuses)
                       return (
                         <ul className="max-h-64 overflow-auto rounded-md bg-surface-200/40 p-2 ring-1 ring-line-soft">
                           {entries.map(([hostId], i) => (
                             <li key={hostId + i} className="mb-1 last:mb-0 text-gray-100">
-                              {nameById[hostId] || hostId}
-                              {nameById[hostId] && (
+                              {names.get(hostId) || hostId}
+                              {names.get(hostId) && (
                                 <span className="ml-2 text-data-sm text-gray-400">
                                   {hostId}
                                 </span>
@@ -1144,17 +1139,14 @@ export default function App() {
                           </div>
                         )
                       }
-                      const nameById: Record<string, string> = {}
-                      for (const r of rows) {
-                        if (r.host_id && r.host) nameById[r.host_id] = r.host
-                      }
+                      const names = hostNamesById(rows, hostsStatuses)
                       return (
                         <ul className="max-h-64 overflow-auto rounded-md bg-surface-200/40 p-2 ring-1 ring-line-soft">
                           {entries.map(([hostId, st], i) => (
                             <li key={hostId + i} className="mb-2 last:mb-0">
                               <div className="font-medium text-gray-100">
-                                {nameById[hostId] || hostId}
-                                {nameById[hostId] && (
+                                {names.get(hostId) || hostId}
+                                {names.get(hostId) && (
                                   <span className="ml-2 text-data-sm text-gray-400">
                                     {hostId}
                                   </span>

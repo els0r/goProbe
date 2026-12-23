@@ -30,10 +30,11 @@ The query server is set up in a way that different query runners can be used to 
 
 Each distributed query runner will rely on specific configuration. In the case of the API client querier, the `global-query` server needs knowledge on how to reach a given host that was specified in the hosts list.
 
-The file maps each host ID to the client configuration of its sensor:
+The file is the registry of the sensors `global-query` knows: one entry per sensor, keyed by its **host ID**. The host ID is the sensor's machine ID, the value it reports as `host_id` in every result row. `host` names the sensor; the other keys configure the client that reaches it:
 
 | Key | Meaning |
 |-|-|
+| `host` | Hostname of the sensor, optional. Selects the sensor in `query_hosts` and labels its `hosts_statuses` entry. A label, not an identity: it need not be unique, and the sensor may report another one |
 | `addr` | Sensor API address (`host:port`, `http://host:port`, `https://host:port` or `unix:/path`). A TLS sensor needs `https://` in `addr` or `scheme: https` |
 | `scheme` | `http` or `https` (default `http`). Ignored if `addr` carries a scheme |
 | `key` | API key, sent as `Authorization: Bearer <key>` (see [goProbe API keys](../goProbe/README.md#api-keys)). Sent as-is over any transport |
@@ -42,26 +43,52 @@ The file maps each host ID to the client configuration of its sensor:
 | `timeout` | Request timeout |
 | `log` | Log every request |
 
-A missing `addr`, a `scheme` other than `http` or `https`, or a `key_file` that is missing, unreadable, empty or holds more than one line (such as a sensor key list), or set together with `key`, stops `global-query` at startup. Prefer `key_file` so the querier file itself holds no secret.
-
-A sensor can have several host IDs: entries with the same `addr`, `scheme` and credential are one sensor, however they spell them (`scheme: http`, no `scheme` and an `addr` starting with `http://` are the same). A query reaches it once, however many of its host IDs are requested. Of the requested host IDs, the first in the file provides the `timeout` and `log` of the request and the host ID an error is reported under. Entries that differ in `addr`, `scheme` or credential are separate sensors and their results are added up, so give every entry of a sensor the same ones, e.g. with a YAML alias.
-
-goquery-ui needs a second host ID where the first is a name: its details panels query a sensor by the `host_id` found in the result rows.
-
 ```yaml
-sensor-a: &sensor-a
+4f1e0c9d2b3a4e5f8a7b6c5d4e3f2a1b: # the host_id in the sensor's result rows
+  host: edge-zrh-1
   addr: 192.0.2.10:8145
   key_file: /etc/goprobe/keys/client.key
-0123456789abcdef0123456789abcdef: *sensor-a # the host_id in sensor-a's result rows
 ```
 
-With an [authorizer](#authorization), the **scope** matches host IDs, not sensors: it has to list each host ID the caller may use. Errors name a sensor by a host ID of the scope.
+A missing `addr`, a `scheme` other than `http` or `https`, or a `key_file` that is missing, unreadable, empty or holds more than one line (such as a sensor key list), or set together with `key`, stops `global-query` at startup. So does an entry keyed by `UNKNOWN`, the host ID of a sensor that cannot determine its machine ID. Prefer `key_file` so the querier file itself holds no secret.
 
 An example configuration for the API Client Querier is available under [global-query-api-client-querier-example-config.yaml](../../examples/config/global-query-api-client-querier-example-config.yaml).
 
+### Sensor registry: host IDs
+
+**Verification.** `global-query` checks every result against the host ID it was queried under: its rows must report that host ID as `host_id`. A result whose rows report another host ID, several host IDs or none is dropped, rows and totals alike, and its `hosts_statuses` entry is an error naming both IDs, for example `sensor reports host ID "4f1e…", queried as "edge-zrh-1": key its querier config entry by "4f1e…"`. A result without rows passes. A config entry that reaches the wrong sensor therefore never returns that sensor's flows under its host ID. Where the hostname a sensor reports differs from the registered `host`, the rows keep the reported one and `global-query` logs a warning with `host_id`, `registered_host` and `reported_host`.
+
+**Statuses.** `global-query` writes `hosts_statuses` itself and discards any status map a sensor sends: one entry per queried host ID (`ok`, `empty`, `missing_data` or `error`), carrying the registered `host`. A queried host ID without a result gets an error entry. A result labelled with a host ID outside the query is discarded and logged.
+
+**Selecting sensors.** With the `string` resolver, `query_hosts` takes host IDs and hostnames alike. A registered host ID selects its sensor; a hostname selects every host ID registered with it as `host`; any other token is passed on as a host ID and fails as unknown if it is not one. The resulting list is de-duplicated and sorted, so a sensor named by host ID and hostname is queried once, and an [authorizer](#authorization)'s scope narrows it afterwards, by host ID: a hostname does not widen a scope.
+
+**One entry per sensor.** A sensor has exactly one host ID. A second entry that reaches the same sensor under another key returns no results: the runner drops them and reports the mismatch, so the sensor is counted once. Machines cloned from one image report the same machine ID until it is regenerated; give each a distinct one.
+
+**Which host ID to use.** The reference is the `host_id` the sensor reports: in its result rows, in the output of `migrate-querier-config` (below), or in the verification error of an entry keyed by anything else. To look it up on the machine itself, check `/etc/machine-id`, `/var/lib/dbus/machine-id` and `<db path>/host.id`, in that order; the reported value decides.
+
+### Migrating a querier config to host IDs
+
+`global-query migrate-querier-config` rekeys an existing querier config, for example one keyed by hostname:
+
+```sh
+global-query --querier.config /etc/goprobe/querier.yaml migrate-querier-config > querier.new.yaml
+```
+
+It queries the sensor of each entry once, for a single row of the last 7 days (`--window` widens the window, `--sensor-timeout` bounds each request, default `30s`), and prints the config to stdout: each entry keyed by the `host_id` its sensor reports, with the former key as `host` unless the entry sets one. The input file is not modified. The mapping and every entry left unconverted, with the reason, go to stderr, and the command exits with an error if any entry was left unconverted. An entry stays under its former key when its sensor is unreachable, returns no rows in the window, reports an empty, `UNKNOWN` or `uninitialized` host ID or several host IDs, or reports a host ID that another entry is keyed by or claimed first. Comments, anchors and aliases are not preserved: each entry is written out with all its settings.
+
+1. Run the migration against the current config and read the report on stderr.
+2. Resolve each unconverted entry: widen `--window`, repair or reach the sensor, remove an entry that lists a sensor a second time, or give cloned machines distinct machine IDs. Run the migration again.
+3. Check the new keys against the `host_id` in each sensor's result rows: the reported `host_id` is the reference.
+4. Switch every authorizer scope to host IDs, for example the value a gateway sets in the scope header of the [`header` authorizer](#the-header-authorizer). Callers can keep selecting sensors by hostname.
+5. Deploy the new config and restart `global-query`.
+
+The host ID to key an entry by is the `host_id` the sensor reports (in its result rows, in the migration output or in the verification error). The files `/etc/machine-id`, `/var/lib/dbus/machine-id` and `<db path>/host.id` are, in that order, only places to look it up on the machine.
+
+**How long a host ID lives.** The host ID follows the OS installation, not the hardware: replacing the hardware under the same installation keeps it. Reinstalling the OS, or losing the DB volume of a sensor that uses `<db path>/host.id`, creates a new one. The sensor then returns the verification error, naming its new host ID, until its config entry and every scope listing it are rekeyed. In a container, mount the host's `/etc/machine-id` read-only, or keep the DB path on a persistent volume. How the sensor determines its host ID is described in [goProbe: Host ID](../goProbe/README.md#host-id).
+
 ### Custom Query Runners
 
-Other queriers plug in through the [contrib mechanism](../../plugins/contrib/README.md): implement `distributed.Querier` ([pkg/distributed/querier.go](../../pkg/distributed/querier.go)), register it with `plugins.RegisterQuerier`, and select it with `querier.type` / `querier.config`.
+Other queriers plug in through the [contrib mechanism](../../plugins/contrib/README.md): implement `distributed.Querier` ([pkg/distributed/querier.go](../../pkg/distributed/querier.go)), register it with `plugins.RegisterQuerier`, and select it with `querier.type` / `querier.config`. Its results are verified like those of the API client querier: label each result with the host ID it was queried under and keep the sensor's `host_id` on every row. The obligations are listed in the [contrib README](../../plugins/contrib/README.md).
 
 ## Configuration
 
@@ -147,7 +174,7 @@ Config file (see the [example](../../examples/config/global-query-header-authori
 | Key                | Default                   | Meaning                                                                                       |
 |--------------------|---------------------------|-----------------------------------------------------------------------------------------------|
 | `trusted`          | none, required            | Must be `true`: acknowledges that clients cannot set the scope header. Anything else, or no config file at all, fails startup |
-| `scope_header`     | `X-GoProbe-Allowed-Hosts` | Header carrying the comma-separated **host IDs** of the scope                                 |
+| `scope_header`     | `X-GoProbe-Allowed-Hosts` | Header carrying the comma-separated **host IDs** (machine IDs) of the scope                   |
 | `principal_header` | `X-GoProbe-Principal`     | Header carrying the **principal**, audit only. `unknown` when absent, empty or sent more than once |
 
 Rules:

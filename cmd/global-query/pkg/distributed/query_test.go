@@ -64,7 +64,7 @@ func makeResult(host, iface string, bytes, packets uint64) *results.Result {
 	r.Hostname = host
 	r.Rows = results.Rows{
 		{
-			Labels:     results.Labels{Iface: iface, Hostname: host},
+			Labels:     results.Labels{Iface: iface, Hostname: host, HostID: host},
 			Attributes: results.Attributes{DstPort: 80},
 			Counters:   types.Counters{BytesRcvd: bytes, PacketsRcvd: packets},
 		},

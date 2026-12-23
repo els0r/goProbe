@@ -1,5 +1,5 @@
 import { FlowRecord, extractFlows } from '../flows'
-import { SummarySchema } from './domain'
+import { HostsStatuses, SummarySchema } from './domain'
 import type { QueryParamsUI } from '../query/params'
 import {
   ApiError,
@@ -135,9 +135,7 @@ export class GlobalQueryClient {
           throw apiError(res.status, body, extractProblem(body))
         }
         const json = (await res.json()) as ResultSchema
-        const hostsStatuses = (json as any)?.hosts_statuses as
-          | Record<string, { code?: string; message?: string }>
-          | undefined
+        const hostsStatuses = (json as any)?.hosts_statuses as HostsStatuses | undefined
         return {
           flows: extractFlows(json),
           summary: json?.summary as any,

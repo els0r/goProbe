@@ -42,6 +42,7 @@ import (
 	"github.com/els0r/goProbe/v4/pkg/goDB"
 	"github.com/els0r/goProbe/v4/pkg/goDB/conditions/node"
 	"github.com/els0r/goProbe/v4/pkg/goDB/encoder/encoders"
+	"github.com/els0r/goProbe/v4/pkg/goDB/engine"
 	"github.com/els0r/goProbe/v4/pkg/results"
 	"github.com/els0r/goProbe/v4/pkg/types"
 	"github.com/els0r/goProbe/v4/pkg/types/hashmap"
@@ -335,7 +336,8 @@ func testE2E(t *testing.T, useAPI, enableStreaming bool, valFilterDescriptor int
 	if useAPI {
 		goProbePort = fmt.Sprintf("127.0.0.1:%d", getAvailablePort())
 	}
-	for liveFlowMap := range runGoProbe(t, tempDir, goProbePort, setupSources(mockIfaces)) {
+
+	for liveFlowMap := range runGoProbe(t, tempDir, goProbePort, "", setupSources(mockIfaces)) {
 		liveFlowResults[liveFlowMap.Interface] = liveFlowMap
 	}
 
@@ -529,6 +531,14 @@ func testE2EDistributed(t *testing.T, enableStreaming bool, nDistHosts, valFilte
 		require.EqualValuesf(t, uint64(nDistHosts)*mockIfacesList[0].NParsed(), uint64(nDistHosts)*mockIfacesList[0].NRead()-uint64(nDistHosts)*mockIfacesList[0].NErr(), "expected: %d, actual %d - %d", uint64(nDistHosts)*mockIfacesList[0].NParsed(), uint64(nDistHosts)*mockIfacesList[0].NRead(), uint64(nDistHosts)*mockIfacesList[0].NErr())
 	}
 
+	// Every sensor answers under the host ID it is registered with
+	wantStatuses := make(results.HostsStatuses, nDistHosts)
+	for hostID := range goProbeHosts {
+		wantStatuses[hostID] = results.Status{Code: types.StatusOK}
+	}
+
+	require.Equal(t, wantStatuses, resGoQuery.HostsStatuses)
+
 	// Hack: make the deep equal disregard the DB load stats until we know exactly how they should look like
 	// TODO: go through all pcaps and calculate these stats
 	resGoQuery.Summary.Stats = nil
@@ -611,10 +621,12 @@ func validateMetrics(t *testing.T, muliplier uint64, mockIfaces mockIfaces) {
 }
 
 // runSensor runs one goProbe sensor with one mock interface per dataset, storing its DB in a
-// temporary directory removed when the test ends and serving its API on addr. It returns the
-// mock interfaces and a copy of all processed live flows per interface
-func runSensor(t *testing.T, name, addr string, datasets ...[]byte) (mockIfaces, map[string]hashmap.AggFlowMapWithMetadata) {
-	tempDir, err := os.MkdirTemp(os.TempDir(), "goprobe_e2e_"+name)
+// temporary directory removed when the test ends and serving its API on addr. The sensor reports
+// hostID as its host ID, so that sensors running in this process are told apart like sensors on
+// distinct machines. It returns the mock interfaces and a copy of all processed live flows per
+// interface
+func runSensor(t *testing.T, hostID, addr string, datasets ...[]byte) (mockIfaces, map[string]hashmap.AggFlowMapWithMetadata) {
+	tempDir, err := os.MkdirTemp(os.TempDir(), "goprobe_e2e_"+hostID)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		require.NoError(t, os.RemoveAll(tempDir))
@@ -628,13 +640,15 @@ func runSensor(t *testing.T, name, addr string, datasets ...[]byte) (mockIfaces,
 
 	// Run GoProbe (storing a copy of all processed live flows)
 	liveFlowResults := make(map[string]hashmap.AggFlowMapWithMetadata)
-	for liveFlowMap := range runGoProbe(t, tempDir, addr, setupSources(mockIfaces)) {
+	for liveFlowMap := range runGoProbe(t, tempDir, addr, hostID, setupSources(mockIfaces)) {
 		liveFlowResults[liveFlowMap.Interface] = liveFlowMap
 	}
 	return mockIfaces, liveFlowResults
 }
 
-func runGoProbe(t *testing.T, testDir, addr string, sourceInitFn func() (mockIfaces, func(c *capture.Capture) (capture.Source, error))) chan hashmap.AggFlowMapWithMetadata {
+// runGoProbe runs goProbe on testDir, serving its API on addr unless empty. A non-empty hostID
+// replaces the machine ID as the host ID the API reports
+func runGoProbe(t *testing.T, testDir, addr, hostID string, sourceInitFn func() (mockIfaces, func(c *capture.Capture) (capture.Source, error))) chan hashmap.AggFlowMapWithMetadata {
 
 	// We quit on encountering SIGUSR2 (instead of the ususal SIGTERM or SIGINT)
 	// to avoid killing the test
@@ -662,7 +676,12 @@ func runGoProbe(t *testing.T, testDir, addr string, sourceInitFn func() (mockIfa
 	require.Nil(t, err)
 
 	if addr != "" {
-		apiServer := gpserver.New(addr, testDir, captureManager, nil, server.WithNoRecursionDetection())
+		var runnerOpts []engine.RunnerOption
+		if hostID != "" {
+			runnerOpts = append(runnerOpts, engine.WithHostID(hostID))
+		}
+
+		apiServer := gpserver.NewWithRunnerOptions(addr, testDir, captureManager, nil, runnerOpts, server.WithNoRecursionDetection())
 		go func() {
 			require.Nil(t, apiServer.Serve())
 		}()
@@ -717,19 +736,23 @@ func runGoQuery(t *testing.T, res interface{}, args []string) {
 	require.Nil(t, jsoniter.NewDecoder(buf).Decode(&res))
 }
 
+// runGlobalQuery runs global-query on addr, its querier config registering the sensors of
+// apiEndpoints, keyed by host ID
 func runGlobalQuery(t *testing.T, addr string, apiEndpoints map[string]string, opts ...server.Option) func() error {
-	endpoints := map[string]*client.Config{}
+	endpoints := map[string]*apiclient.Entry{}
 	for k, v := range apiEndpoints {
-		endpoints[k] = &client.Config{Addr: v}
+		endpoints[k] = &apiclient.Entry{Config: client.Config{Addr: v}}
+	}
+
+	querier := &apiclient.APIClientQuerier{
+		APIEndpoints:  endpoints,
+		MaxConcurrent: 10,
 	}
 
 	resolvers := hosts.NewResolverMap()
-	resolvers.Set(stringresolver.Type, stringresolver.NewResolver(true))
+	resolvers.Set(stringresolver.Type, stringresolver.NewResolver(true, stringresolver.WithRegistry(querier)))
 
-	apiServer := gqserver.New(addr, resolvers, &apiclient.APIClientQuerier{
-		APIEndpoints:  endpoints,
-		MaxConcurrent: 10,
-	}, append([]server.Option{server.WithNoRecursionDetection()}, opts...)...)
+	apiServer := gqserver.New(addr, resolvers, querier, append([]server.Option{server.WithNoRecursionDetection()}, opts...)...)
 	go func() {
 		require.ErrorIs(t, apiServer.Serve(), http.ErrServerClosed)
 	}()

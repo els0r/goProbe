@@ -19,3 +19,9 @@ export type LabelsSchema = components['schemas']['Labels']
 export type ErrorModelSchema = components['schemas']['ErrorModel']
 export type SummarySchema = components['schemas']['Summary']
 
+// One hosts_statuses entry (components['schemas']['Status'], read loosely: the code is
+// compared case-insensitively). global-query keys the map by host ID, the sensor's machine
+// ID, and sets `host` to the hostname registered for that ID in its querier config.
+export type HostStatus = { code?: string; message?: string; host?: string }
+export type HostsStatuses = Record<string, HostStatus>
+

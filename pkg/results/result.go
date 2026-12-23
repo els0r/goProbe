@@ -32,7 +32,7 @@ type Result struct {
 	// Status: the overall status of the result
 	Status Status `json:"status" doc:"Status of the result"`
 	// HostsStatuses: the status of all hosts queried
-	HostsStatuses HostsStatuses `json:"hosts_statuses" doc:"Statuses of all hosts queried"`
+	HostsStatuses HostsStatuses `json:"hosts_statuses" doc:"Statuses of all hosts queried. global-query keys them by the host ID (the sensor's machine ID) each sensor was queried under"`
 
 	// Summary: the total traffic volume and packets observed over the queried range and the interfaces that were queried
 	Summary Summary `json:"summary" doc:"Traffic totals and query statistics"`
@@ -116,6 +116,9 @@ type Interfaces []string
 type Status struct {
 	Code    types.Status `json:"code" doc:"Status code" enum:"empty,error,missing_data,ok" example:"empty"`         // Code: the status code
 	Message string       `json:"message,omitempty" doc:"Optional status description" example:"no results returned"` // Message: an optional message
+	// Host: the hostname global-query's querier config registers for the host ID of a
+	// hosts_statuses entry. It labels the entry and never identifies the sensor
+	Host string `json:"host,omitempty" doc:"Hostname registered for the host ID of a hosts_statuses entry in global-query's querier config. A label, not an identity" example:"edge-zrh-1"`
 }
 
 // Timings summarizes query runtimes
@@ -238,7 +241,8 @@ func (is Interfaces) Print(w io.Writer) error {
 	return tw.Flush()
 }
 
-// HostsStatuses captures the query status for every host queried
+// HostsStatuses captures the query status for every host queried. A sensor keys its own
+// status by its hostname; global-query keys the statuses by host ID
 type HostsStatuses map[string]Status
 
 // Summary returns a summary of the host statuses without going through the individual statuses
@@ -257,10 +261,22 @@ func (hs HostsStatuses) Summary() string {
 	return fmt.Sprintf("%d hosts: %d ok / %d empty / %d error", len(hs), ok, empty, withError)
 }
 
-// HostStatus bundles the Hostname with the Status for that Hostname
+// HostStatus bundles the key of a HostsStatuses entry, the host ID in a global-query
+// result, with its Status
 type HostStatus struct {
-	Hostname string
+	HostID string
 	Status
+}
+
+// HostErrorLine describes the status of a host that did not answer with results, naming
+// the host ID and, if registered, the hostname next to it
+func HostErrorLine(host HostStatus) string {
+	name := host.HostID
+	if host.Host != "" {
+		name += " (" + host.Host + ")"
+	}
+
+	return fmt.Sprintf("Host %s returned with error %q: %s", name, host.Code, host.Message)
 }
 
 // GetErrorStatuses returns all hosts which ran into an error during querying
@@ -274,16 +290,17 @@ func (hs HostsStatuses) GetErrorStatuses() (errorHosts []HostStatus) {
 }
 
 func (hs HostsStatuses) getSortedStatuses() (hosts []HostStatus) {
-	for host, status := range hs {
-		hosts = append(hosts, HostStatus{Hostname: host, Status: status})
+	for id, status := range hs {
+		hosts = append(hosts, HostStatus{HostID: id, Status: status})
 	}
 	sort.SliceStable(hosts, func(i, j int) bool {
-		return hosts[i].Hostname < hosts[j].Hostname
+		return hosts[i].HostID < hosts[j].HostID
 	})
 	return hosts
 }
 
-// Print adds the status of all hosts to the output / writer
+// Print adds the status of all hosts to the output / writer, with the host ID each status
+// is keyed by and the hostname registered for it
 func (hs HostsStatuses) Print(w io.Writer) error {
 	hosts := hs.getSortedStatuses()
 
@@ -291,13 +308,13 @@ func (hs HostsStatuses) Print(w io.Writer) error {
 
 	sep := "\t"
 
-	header := []string{"#", "host", "status", "message"}
-	fmtStr := sep + strings.Join([]string{"%d", "%s", "%s", "%s"}, sep) + sep + "\n"
+	header := []string{"#", "host_id", "host", "status", "message"}
+	fmtStr := sep + strings.Join([]string{"%d", "%s", "%s", "%s", "%s"}, sep) + sep + "\n"
 
 	fmt.Fprintln(tw, sep+strings.Join(header, sep)+sep)
 
 	for i, host := range hosts {
-		fmt.Fprintf(tw, fmtStr, i+1, host.Hostname, host.Code, host.Message)
+		fmt.Fprintf(tw, fmtStr, i+1, host.HostID, host.Host, host.Code, host.Message)
 	}
 
 	return tw.Flush()

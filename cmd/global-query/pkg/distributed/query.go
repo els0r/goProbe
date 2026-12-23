@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/sse"
@@ -151,7 +150,9 @@ func (q *QueryRunner) run(ctx context.Context, args *query.Args, send sse.Sender
 	if send != nil && queryArgs.KeepAlive > 0 {
 		q.forwardKeepalives(ctx, keepaliveChan, send, queryArgs.KeepAlive)
 	}
-	finalResult := aggregateResults(ctx, stmt,
+
+	registry, _ := q.querier.(distributed.QuerierRegistry)
+	finalResult := aggregateResults(ctx, stmt, hostList, registry,
 		resChan, send,
 	)
 
@@ -173,7 +174,13 @@ func (q *QueryRunner) prepareHostList(ctx context.Context, resolver hosts.Resolv
 		return nil, err
 	}
 
-	return q.applyScope(ctx, hostList)
+	hostList, err = q.applyScope(ctx, hostList)
+	if err != nil {
+		return nil, err
+	}
+
+	// each host ID is queried once: its status and its rows are its own
+	return dedupe(hostList), nil
 }
 
 func (q *QueryRunner) resolveHostList(ctx context.Context, resolver hosts.Resolver, queryHosts string) (hostList hosts.Hosts, err error) {
@@ -230,9 +237,11 @@ func (*QueryRunner) forwardKeepalives(ctx context.Context, keepaliveChan <-chan 
 	}()
 }
 
-// aggregateResults takes finished query workloads from the workloads channel, aggregates the result by merging the rows and summaries,
-// and returns the final result. The `tracker` variable provides information about potential Run failures for individual hosts
-func aggregateResults(ctx context.Context, stmt *query.Statement, queryResults <-chan *results.Result, send sse.Sender) (finalResult *results.Result) {
+// aggregateResults takes finished query results from the queryResults channel, verifies them against
+// the host IDs in hostList and aggregates the accepted ones by merging the rows and summaries. The
+// final result's hosts_statuses are written here: one entry per queried host ID, whatever the
+// sensors send
+func aggregateResults(ctx context.Context, stmt *query.Statement, hostList hosts.Hosts, registry distributed.QuerierRegistry, queryResults <-chan *results.Result, send sse.Sender) (finalResult *results.Result) {
 	ctx, span := tracing.Start(ctx, "aggregateResults")
 	defer span.End()
 
@@ -240,15 +249,12 @@ func aggregateResults(ctx context.Context, stmt *query.Statement, queryResults <
 	finalResult = results.New()
 	finalResult.Start()
 
-	// tracker maps for meta info
-	var (
-		rowMap   = results.GetRowsMap()
-		ifaceMap = make(map[string]struct{})
-	)
+	agg := newAggregator(stmt, hostList, registry, finalResult, send)
 
 	defer func() {
-		finalizeResult(ctx, finalResult, stmt, rowMap, stmt.NumResults) // fully honors the limit
-		results.PutRowsMap(rowMap)
+		agg.markUnanswered()
+		finalizeResult(ctx, finalResult, stmt, agg.rowMap, stmt.NumResults) // fully honors the limit
+		results.PutRowsMap(agg.rowMap)
 	}()
 
 	for {
@@ -259,13 +265,90 @@ func aggregateResults(ctx context.Context, stmt *query.Statement, queryResults <
 			if !open {
 				return finalResult
 			}
-			aggregateSingleResult(ctx, qr, finalResult, stmt, ifaceMap, rowMap, send)
+
+			agg.add(ctx, qr)
 		}
 	}
 }
 
-func aggregateSingleResult(ctx context.Context, qr, finalResult *results.Result, stmt *query.Statement, ifaceMap map[string]struct{}, rowMap results.RowsMap, send sse.Sender) {
-	logger := logging.FromContext(ctx).With("hostname", qr.Hostname)
+// errNoResult is the status message of a queried host ID no result arrived for
+var errNoResult = errors.New("no result received")
+
+// aggregator merges verified per-sensor results into a final result
+type aggregator struct {
+	registry    distributed.QuerierRegistry
+	stmt        *query.Statement
+	send        sse.Sender
+	finalResult *results.Result
+	rowMap      results.RowsMap
+	ifaceMap    map[string]struct{}
+
+	// queried holds the host IDs of the query and whether a result was accepted for them
+	queried map[hosts.ID]bool
+}
+
+func newAggregator(stmt *query.Statement, hostList hosts.Hosts, registry distributed.QuerierRegistry, finalResult *results.Result, send sse.Sender) *aggregator {
+	queried := make(map[hosts.ID]bool, len(hostList))
+	for _, id := range hostList {
+		queried[id] = false
+	}
+
+	return &aggregator{
+		registry:    registry,
+		stmt:        stmt,
+		send:        send,
+		finalResult: finalResult,
+		rowMap:      results.GetRowsMap(),
+		ifaceMap:    make(map[string]struct{}),
+		queried:     queried,
+	}
+}
+
+// registeredHost returns the hostname registered for host ID id, if any
+func (a *aggregator) registeredHost(id hosts.ID) string {
+	if a.registry == nil {
+		return ""
+	}
+
+	hostname, _ := a.registry.HostnameOf(id)
+
+	return hostname
+}
+
+// setStatus records the status of host ID id, labelled with its registered hostname
+func (a *aggregator) setStatus(id hosts.ID, code types.Status, message string) {
+	a.finalResult.HostsStatuses[id] = results.Status{
+		Code:    code,
+		Message: message,
+		Host:    a.registeredHost(id),
+	}
+}
+
+// markUnanswered records an error for every queried host ID without a result
+func (a *aggregator) markUnanswered() {
+	for id, answered := range a.queried {
+		if _, hasStatus := a.finalResult.HostsStatuses[id]; answered || hasStatus {
+			continue
+		}
+
+		a.setStatus(id, types.StatusError, errNoResult.Error())
+	}
+}
+
+func (a *aggregator) add(ctx context.Context, qr *results.Result) {
+	id := qr.Hostname
+	logger := logging.FromContext(ctx).With("host_id", id)
+
+	// a result for a host ID that was not queried, or for one already answered, is not
+	// part of this query
+	answered, queried := a.queried[id]
+	if !queried || answered {
+		logger.Error("discarding result for a host ID that was not queried or already answered")
+		return
+	}
+
+	a.queried[id] = true
+
 	if qr.Err() != nil {
 		// unwrap the error if it's possible
 		uerr := errors.Unwrap(qr.Err())
@@ -273,30 +356,86 @@ func aggregateSingleResult(ctx context.Context, qr, finalResult *results.Result,
 			uerr = qr.Err()
 		}
 
-		finalResult.HostsStatuses.SetErr(qr.Hostname, uerr)
+		a.setStatus(id, types.StatusError, uerr.Error())
 
 		logger.Error("query failed", "error", qr.Err())
 		return
 	}
 
-	res := qr
+	// a sensor answering under a host ID other than its own contributes nothing: neither
+	// its rows nor its totals
+	reportedHost, err := verifyRows(id, qr.Rows)
+	if err != nil {
+		a.setStatus(id, types.StatusError, err.Error())
 
-	maps.Copy(finalResult.HostsStatuses, res.HostsStatuses)
+		logger.Error("dropping result", "error", err)
 
-	// for the final result, the hostname is only set if the result was from a single host
-	if len(finalResult.HostsStatuses) > 0 {
-		res.Hostname = ""
+		return
 	}
 
+	if registered := a.registeredHost(id); registered != "" && reportedHost != "" && registered != reportedHost {
+		logger.Warn("sensor reports a hostname other than the one registered for its host ID",
+			"registered_host", registered, "reported_host", reportedHost,
+		)
+	}
+
+	code, message := resultStatus(qr)
+	a.setStatus(id, code, message)
+	a.merge(ctx, qr)
+}
+
+// resultStatus returns the status of an accepted result: ok if it has rows, otherwise the
+// empty or missing data status the sensor sent
+func resultStatus(qr *results.Result) (types.Status, string) {
+	if len(qr.Rows) > 0 {
+		return types.StatusOK, ""
+	}
+
+	if qr.Status.Code == types.StatusEmpty || qr.Status.Code == types.StatusMissingData {
+		return qr.Status.Code, qr.Status.Message
+	}
+
+	return types.StatusEmpty, results.ErrorNoResults.Error()
+}
+
+// verifyRows checks that every row carries host ID id and returns the hostname the rows
+// report. A result without rows passes
+func verifyRows(id hosts.ID, rows results.Rows) (reportedHost string, err error) {
+	if len(rows) == 0 {
+		return "", nil
+	}
+
+	reported := rows[0].Labels.HostID
+	for _, row := range rows[1:] {
+		if row.Labels.HostID != reported {
+			return "", fmt.Errorf("sensor reports mixed host IDs %q and %q, queried as %q: the result is dropped", reported, row.Labels.HostID, id)
+		}
+	}
+
+	switch reported {
+	case id:
+		return rows[0].Labels.Hostname, nil
+	case "":
+		return "", fmt.Errorf("sensor reports no host ID, queried as %q: the result is dropped", id)
+	default:
+		return "", fmt.Errorf("sensor reports host ID %q, queried as %q: key its querier config entry by %q", reported, id, reported)
+	}
+}
+
+// merge adds the rows and summary of an accepted result to the final result
+func (a *aggregator) merge(ctx context.Context, res *results.Result) {
+	finalResult := a.finalResult
+
 	// merges the traffic data
-	merged := rowMap.MergeRows(res.Rows)
+	merged := a.rowMap.MergeRows(res.Rows)
 
 	// merges the metadata
 	for _, iface := range res.Summary.Interfaces {
-		ifaceMap[iface] = struct{}{}
+		a.ifaceMap[iface] = struct{}{}
 	}
-	var ifaces = make([]string, 0, len(ifaceMap))
-	for iface := range ifaceMap {
+
+	var ifaces = make([]string, 0, len(a.ifaceMap))
+	for iface := range a.ifaceMap {
 		ifaces = append(ifaces, iface)
 	}
 
@@ -312,17 +451,17 @@ func aggregateSingleResult(ctx context.Context, qr, finalResult *results.Result,
 	// different systems, the overlap has to be deducted from the total
 	finalResult.Summary.Hits.Total += res.Summary.Hits.Total - merged
 
-	if send == nil {
+	if a.send == nil {
 		return
 	}
 
 	// for streaming, partial results must already include the current "final" state
-	finalizeResult(ctx, finalResult, stmt, rowMap, maxLimitStreaming) // caps the limit if it exceeds maxLimitStreaming
+	finalizeResult(ctx, finalResult, a.stmt, a.rowMap, maxLimitStreaming) // caps the limit if it exceeds maxLimitStreaming
 
 	// if SSE callback is provided, run it
-	err := api.OnResult(finalResult, send)
+	err := api.OnResult(finalResult, a.send)
 	if err != nil {
-		logger.With("error", err).Error("failed to call results callback")
+		logging.FromContext(ctx).With("error", err).Error("failed to call results callback")
 	}
 }
 

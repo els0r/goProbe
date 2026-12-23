@@ -11,7 +11,9 @@ import (
 	"github.com/els0r/goProbe/v4/cmd/global-query/pkg/conf"
 	gqserver "github.com/els0r/goProbe/v4/pkg/api/globalquery/server"
 	"github.com/els0r/goProbe/v4/pkg/api/server"
+	"github.com/els0r/goProbe/v4/pkg/distributed"
 	"github.com/els0r/goProbe/v4/plugins"
+	"github.com/els0r/goProbe/v4/plugins/resolver/stringresolver"
 	"github.com/els0r/telemetry/logging"
 	"github.com/els0r/telemetry/tracing"
 	"github.com/spf13/cobra"
@@ -78,6 +80,11 @@ func newAPIServer(ctx context.Context, addr string) (*gqserver.Server, error) {
 	if err != nil {
 		qlogger.Errorf("failed to set up queriers: %v", err)
 		return nil, err
+	}
+
+	// a querier keeping a registry lets the string resolver select sensors by hostname
+	if registry, ok := querier.(distributed.QuerierRegistry); ok {
+		hostListResolvers.Set(stringresolver.Type, stringresolver.NewResolver(true, stringresolver.WithRegistry(registry)))
 	}
 
 	authOpts, err := authOptions(ctx)

@@ -51,6 +51,15 @@ func WithStatsCallbacks(callbacks ...workload.StatsFunc) RunnerOption {
 	}
 }
 
+// WithHostID makes the runner label its rows with host ID id instead of the machine ID. It
+// exists for tests running several sensors on one machine: a sensor in production always
+// reports its machine ID
+func WithHostID(id string) RunnerOption {
+	return func(qr *QueryRunner) {
+		qr.hostID = id
+	}
+}
+
 // NewQueryRunner creates a new query runner
 func NewQueryRunner(dbPath string, opts ...RunnerOption) *QueryRunner {
 	qr := &QueryRunner{
@@ -183,7 +192,11 @@ func (qr *QueryRunner) RunStatement(ctx context.Context, stmt *query.Statement, 
 	if err != nil {
 		return nil, fmt.Errorf("failed to get system hostname: %w", err)
 	}
-	hostID := info.GetHostID(qr.dbPath)
+
+	hostID := qr.hostID
+	if hostID == "" {
+		hostID = info.GetHostID(qr.dbPath)
+	}
 	result.Hostname = hostname
 
 	// assign the hostname to the list of hosts handled in this query. Here, the only one

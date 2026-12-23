@@ -1,4 +1,10 @@
-hostA:
+# Keyed by the sensor's host ID (its machine ID, reported as host_id in result rows). The key
+# is a placeholder: replace it with the host_id the devcontainer's goProbe reports (in result
+# rows or in the verification error), or run `global-query migrate-querier-config` on a config
+# keyed by hostname. To look it up by hand, check /etc/machine-id, /var/lib/dbus/machine-id and
+# <db path>/host.id, in that order. host is a selector and label, never an identity.
+0123456789abcdef0123456789abcdef:
+  host: hostA
   addr: "localhost:8145"
   timeout: 15s
   log: true

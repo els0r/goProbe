@@ -41,3 +41,59 @@ func TestResolver_EmptyInput(t *testing.T) {
 	require.Nil(t, err, "Resolve should not return an error")
 	require.Equal(t, len(got), 0, "expected empty result")
 }
+
+// mapRegistry registers the host IDs in hostnames, each with its hostname (empty for none)
+type mapRegistry map[hosts.ID]string
+
+func (m mapRegistry) HostIDsFor(hostname string) (ids hosts.Hosts) {
+	for id, name := range m {
+		if name != "" && name == hostname {
+			ids = append(ids, id)
+		}
+	}
+
+	return ids
+}
+
+func (m mapRegistry) HostnameOf(id hosts.ID) (string, bool) {
+	name, ok := m[id]
+	return name, ok
+}
+
+func TestResolver_HostnameSelector(t *testing.T) {
+	registry := mapRegistry{
+		"id-a": "edge-1",
+		"id-b": "edge-1",
+		"id-c": "edge-2",
+		"id-d": "",
+		// a host ID that is also another sensor's hostname
+		"edge-3": "edge-4",
+		"id-e":   "edge-3",
+	}
+
+	tests := []struct {
+		name  string
+		query string
+		want  hosts.Hosts
+	}{
+		{name: "hostname resolves to its host ID", query: "edge-2", want: hosts.Hosts{"id-c"}},
+		{name: "duplicated hostname resolves to all its host IDs", query: "edge-1", want: hosts.Hosts{"id-a", "id-b"}},
+		{name: "unknown token passes through as host ID", query: "nowhere", want: hosts.Hosts{"nowhere"}},
+		{name: "registered host ID is kept", query: "id-d", want: hosts.Hosts{"id-d"}},
+		{name: "host ID wins over hostname", query: "edge-3", want: hosts.Hosts{"edge-3"}},
+		{name: "mixed tokens deduplicated", query: "edge-1, id-a ,edge-2,nowhere,,", want: hosts.Hosts{"id-a", "id-b", "id-c", "nowhere"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NewResolver(true, WithRegistry(registry)).Resolve(context.Background(), tt.query)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestResolver_WithoutRegistry_HostnamesAreHostIDs(t *testing.T) {
+	got, err := NewResolver(true).Resolve(context.Background(), "edge-1,id-a")
+	require.NoError(t, err)
+	require.Equal(t, hosts.Hosts{"edge-1", "id-a"}, got)
+}

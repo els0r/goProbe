@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,135 +109,127 @@ func TestNew_ValidatesEndpoints(t *testing.T) {
 	}
 }
 
-func TestQuery_SameEndpoint_QueriedOnceUnderFirstRequestedHostID(t *testing.T) {
-	// the sensor rejects every query, so that each result carries the host ID it was queried under
-	sensor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-	}))
-	t.Cleanup(sensor.Close)
-	addr := sensor.Listener.Addr().String()
+func writeConfig(t *testing.T, cfg string) string {
+	t.Helper()
 
-	tests := []struct {
-		name     string
-		cfg      string
-		hosts    hosts.Hosts
-		expected []string
-	}{
-		{
-			name:     "YAML alias",
-			cfg:      "sensor-b: &b\n  addr: ADDR\nsensor-a: *b\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-b"},
-		},
-		{
-			name:     "identical entries",
-			cfg:      "sensor-b: {addr: ADDR, key: k}\nsensor-a: {addr: ADDR, key: k}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-b"},
-		},
-		{
-			name:     "entries differing in timeout and log",
-			cfg:      "sensor-b: &b {addr: ADDR, timeout: 10s}\nsensor-a: {<<: *b, timeout: 5s, log: true}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-b"},
-		},
-		{
-			name:     "only the second host ID",
-			cfg:      "sensor-b: &b {addr: ADDR}\nsensor-a: *b\n",
-			hosts:    hosts.Hosts{"sensor-a"},
-			expected: []string{"sensor-a"},
-		},
-		{
-			name:     "default and explicit scheme",
-			cfg:      "sensor-b: {addr: ADDR}\nsensor-a: {addr: ADDR, scheme: http}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-b"},
-		},
-		{
-			name:     "scheme spellings",
-			cfg:      "sensor-b: {addr: ADDR, scheme: HTTP}\nsensor-a: {addr: ADDR, scheme: \"http://\"}\nsensor-c: {addr: \"http://ADDR\", scheme: https}\nsensor-d: {addr: ADDR/}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b", "sensor-c", "sensor-d"},
-			expected: []string{"sensor-b"},
-		},
-		{
-			name:     "different schemes",
-			cfg:      "sensor-b: {addr: ADDR}\nsensor-a: {addr: ADDR, scheme: https}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-a", "sensor-b"},
-		},
-		{
-			name:     "token takes precedence over key",
-			cfg:      "sensor-b: {addr: ADDR, token: t, key: k1}\nsensor-a: {addr: ADDR, token: t, key: k2}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-b"},
-		},
-		{
-			name:     "host IDs from a merge at the root",
-			cfg:      "<<: {sensor-b: {addr: ADDR}, sensor-a: {addr: ADDR}}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-a"},
-		},
-		{
-			name:     "repeated and unknown host IDs",
-			cfg:      "sensor-a: {addr: ADDR}\n",
-			hosts:    hosts.Hosts{"sensor-a", "unknown", "sensor-a", "unknown"},
-			expected: []string{"sensor-a", "unknown"},
-		},
-		{
-			name:     "different addresses",
-			cfg:      "sensor-b: &b {addr: ADDR}\nsensor-a: {<<: *b, addr: ADDR/prefix}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-a", "sensor-b"},
-		},
-		{
-			name:     "different keys on one address",
-			cfg:      "sensor-b: {addr: ADDR, key: k1}\nsensor-a: {addr: ADDR, key: k2}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-a", "sensor-b"},
-		},
-		{
-			name:     "different tokens on one address",
-			cfg:      "sensor-b: {addr: ADDR, token: t1}\nsensor-a: {addr: ADDR, token: t2}\n",
-			hosts:    hosts.Hosts{"sensor-a", "sensor-b"},
-			expected: []string{"sensor-a", "sensor-b"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "querier.yaml")
-			require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(tt.cfg, "ADDR", addr)), 0o600))
-			q, err := New(path)
-			require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "querier.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
 
-			resChan, _ := q.Query(t.Context(), tt.hosts, &query.Args{KeepAlive: time.Second})
-			var queried []string
-			for res := range resChan {
-				queried = append(queried, res.Hostname)
-			}
-			assert.ElementsMatch(t, tt.expected, queried)
-		})
-	}
+	return path
 }
 
-func TestQuery_EndpointsSetInCode_QueriedOnce(t *testing.T) {
+func TestNew_RegistryEntry(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "client.key")
+	require.NoError(t, os.WriteFile(keyFile, []byte(testKey+"\n"), 0o400))
+
+	q, err := New(writeConfig(t, `
+e27dee39203a4c5f8f1e1c2b3a4d5e6f:
+  host: edge-zrh-1
+  addr: 192.0.2.10:8145
+  scheme: https
+  key_file: `+keyFile+`
+  timeout: 10s
+  log: true
+77ab01c4f5e64c3a9b8d7e6f5a4b3c2d:
+  host: edge-fra-2
+  addr: 192.0.2.20:8145
+  token: secret-token
+0c0ffee0c0ffee0c0ffee0c0ffee0c0f:
+  addr: 192.0.2.30:8145
+`))
+	require.NoError(t, err)
+
+	assert.Equal(t, map[hosts.ID]*Entry{
+		"e27dee39203a4c5f8f1e1c2b3a4d5e6f": {Host: "edge-zrh-1", Config: client.Config{
+			Addr: "192.0.2.10:8145", Scheme: "https", Key: testKey, RequestTimeout: 10 * time.Second, Log: true,
+		}},
+		"77ab01c4f5e64c3a9b8d7e6f5a4b3c2d": {Host: "edge-fra-2", Config: client.Config{
+			Addr: "192.0.2.20:8145", Token: "secret-token",
+		}},
+		"0c0ffee0c0ffee0c0ffee0c0ffee0c0f": {Config: client.Config{Addr: "192.0.2.30:8145"}},
+	}, q.APIEndpoints)
+}
+
+func TestNew_UnknownKeyRefused(t *testing.T) {
+	_, err := New(writeConfig(t, "UNKNOWN:\n  host: edge-zrh-1\n  addr: 192.0.2.10:8145\n"))
+	require.ErrorIs(t, err, ErrUnknownHostID)
+	require.ErrorContains(t, err, `"UNKNOWN" is not a host ID`)
+}
+
+func TestRegistry(t *testing.T) {
+	q, err := New(writeConfig(t, `
+id-b: {host: edge-1, addr: 192.0.2.2:8145}
+id-a: {host: edge-1, addr: 192.0.2.1:8145}
+id-c: {host: edge-2, addr: 192.0.2.3:8145}
+id-d: {addr: 192.0.2.4:8145}
+id-e:
+`))
+	require.NoError(t, err)
+
+	t.Run("hostname to host IDs", func(t *testing.T) {
+		assert.Equal(t, hosts.Hosts{"id-a", "id-b"}, q.HostIDsFor("edge-1"), "duplicate hostname")
+		assert.Equal(t, hosts.Hosts{"id-c"}, q.HostIDsFor("edge-2"))
+		assert.Empty(t, q.HostIDsFor("edge-3"), "unknown hostname")
+		assert.Empty(t, q.HostIDsFor(""), "entries without host")
+	})
+
+	t.Run("host ID to hostname", func(t *testing.T) {
+		for _, tt := range []struct {
+			id         hosts.ID
+			hostname   string
+			registered bool
+		}{
+			{id: "id-a", hostname: "edge-1", registered: true},
+			{id: "id-d", registered: true},
+			{id: "id-e", registered: true},
+			{id: "edge-1"},
+		} {
+			hostname, registered := q.HostnameOf(tt.id)
+			assert.Equal(t, tt.hostname, hostname, tt.id)
+			assert.Equal(t, tt.registered, registered, tt.id)
+		}
+	})
+
+	t.Run("callers cannot modify the index", func(t *testing.T) {
+		ids := q.HostIDsFor("edge-1")
+		ids[0] = "tampered"
+
+		assert.Equal(t, hosts.Hosts{"id-a", "id-b"}, q.HostIDsFor("edge-1"))
+	})
+}
+
+// TestQuery_EachHostIDQueried pins that entries are not compared by address or credential:
+// a sensor registered under two host IDs is queried under each, and every result carries
+// the host ID it was queried under
+func TestQuery_EachHostIDQueried(t *testing.T) {
+	// the sensor rejects every query, so that each result carries the host ID it was queried under
+	var queries atomic.Int64
 	sensor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		queries.Add(1)
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	t.Cleanup(sensor.Close)
 	addr := sensor.Listener.Addr().String()
 
-	q := &APIClientQuerier{
-		APIEndpoints: map[string]*client.Config{
-			"sensor-a": {Addr: addr},
-			"sensor-b": {Addr: addr, RequestTimeout: time.Second},
-		},
-		MaxConcurrent: 2,
-	}
+	for _, mode := range []struct {
+		name      string
+		keepAlive time.Duration
+	}{{name: "plain"}, {name: "streaming", keepAlive: time.Second}} {
+		t.Run(mode.name, func(t *testing.T) {
+			queries.Store(0)
 
-	resChan, _ := q.Query(t.Context(), hosts.Hosts{"sensor-b", "sensor-a"}, &query.Args{KeepAlive: time.Second})
-	var queried []string
-	for res := range resChan {
-		queried = append(queried, res.Hostname)
+			q, err := New(writeConfig(t, strings.ReplaceAll("id-b: &b\n  addr: ADDR\nid-a: *b\n", "ADDR", addr)))
+			require.NoError(t, err)
+
+			resChan, _ := q.Query(t.Context(), hosts.Hosts{"id-a", "id-b", "unknown"}, &query.Args{KeepAlive: mode.keepAlive})
+			var queried []string
+			for res := range resChan {
+				require.Error(t, res.Err())
+				queried = append(queried, res.Hostname)
+			}
+
+			assert.ElementsMatch(t, []string{"id-a", "id-b", "unknown"}, queried)
+			assert.GreaterOrEqual(t, queries.Load(), int64(2), "both host IDs reach the sensor")
+		})
 	}
-	assert.Equal(t, []string{"sensor-b"}, queried)
 }

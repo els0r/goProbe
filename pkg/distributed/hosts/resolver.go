@@ -6,14 +6,16 @@ import (
 	"sync"
 )
 
-// ID identifies a remote goProbe instance to query (host, FQDN, UUID, etc.).
-// If you already have an ID type elsewhere, feel free to replace this.
+// ID identifies a remote goProbe instance to query: the sensor's machine ID, the value it
+// reports as host_id in its result rows. A sensor has exactly one. Scopes and the querier
+// config are keyed by it; a hostname is never an ID
 type ID = string
 
 // Hosts is a slice of ID values, used for returning multiple Host IDs via a resolver
 type Hosts []ID
 
-// Resolver returns the set of IDs that the distributed querier should contact
+// Resolver returns the set of IDs that the distributed querier should contact. Whatever
+// its query language, a Resolver returns host IDs (machine IDs)
 type Resolver interface {
 	Resolve(ctx context.Context, query string) (Hosts, error)
 }

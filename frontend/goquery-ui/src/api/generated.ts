@@ -75,7 +75,7 @@ export interface paths {
         put?: never;
         /**
          * Run query
-         * @description Runs a query based on the parameters provided in the body. When an authorizer is configured, the request is answered with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before any query runs.
+         * @description Runs a query based on the parameters provided in the body. The authorizer answers with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before the query is validated or run.
          */
         post: operations["query-post-run"];
         delete?: never;
@@ -101,7 +101,7 @@ export interface paths {
          *
          *     The final result will honor the limit parameter passed in the query args.
          *
-         *     When an authorizer is configured, the request is answered with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before any query runs.
+         *     The authorizer answers with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before the query is validated or run.
          */
         post: operations["query-post-run-sse"];
         delete?: never;
@@ -119,13 +119,13 @@ export interface paths {
         };
         /**
          * Validate query parameters
-         * @description Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them
+         * @description Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them. The authorizer answers with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before the query is validated or run.
          */
         get: operations["query-get-validate"];
         put?: never;
         /**
          * Validate query parameters
-         * @description Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them
+         * @description Validates query parameters (1) for integrity (2) attempting to prepare a query statement from them. The authorizer answers with 401 (unauthenticated), 403 (forbidden) or 503 (authorization unavailable) before the query is validated or run.
          */
         post: operations["query-post-validate"];
         delete?: never;
@@ -425,7 +425,7 @@ export interface components {
              * @example hostA
              */
             hostname?: string;
-            /** @description Statuses of all hosts queried */
+            /** @description Statuses of all hosts queried. global-query keys them by the host ID (the sensor's machine ID) each sensor was queried under */
             hosts_statuses: {
                 [key: string]: components["schemas"]["Status"];
             };
@@ -533,7 +533,7 @@ export interface components {
              * @example hostA
              */
             hostname?: string;
-            /** @description Statuses of all hosts queried */
+            /** @description Statuses of all hosts queried. global-query keys them by the host ID (the sensor's machine ID) each sensor was queried under */
             hosts_statuses: {
                 [key: string]: components["schemas"]["Status"];
             };
@@ -574,7 +574,7 @@ export interface components {
              * @example hostA
              */
             hostname?: string;
-            /** @description Statuses of all hosts queried */
+            /** @description Statuses of all hosts queried. global-query keys them by the host ID (the sensor's machine ID) each sensor was queried under */
             hosts_statuses: {
                 [key: string]: components["schemas"]["Status"];
             };
@@ -634,6 +634,11 @@ export interface components {
              * @enum {string}
              */
             code: "empty" | "error" | "missing_data" | "ok";
+            /**
+             * @description Hostname registered for the host ID of a hosts_statuses entry in global-query's querier config. A label, not an identity
+             * @example edge-zrh-1
+             */
+            host?: string;
             /**
              * @description Optional status description
              * @example no results returned
@@ -1036,8 +1041,44 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Error */
-            default: {
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1067,8 +1108,44 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Error */
-            default: {
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

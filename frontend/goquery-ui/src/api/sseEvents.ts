@@ -6,12 +6,12 @@
 // `error` *event* is a non-fatal Host Error forwarded to the caller; a dropped
 // connection is a fatal Run failure handled by the transport, not here.
 import { extractFlows, FlowRecord } from '../flows'
-import { ResultSchema, SummarySchema } from './domain'
+import { HostsStatuses, ResultSchema, SummarySchema } from './domain'
 import { ApiError, unknownError } from './errors'
 import { SSEEvent } from './sse'
 
 export interface HostStatusCounts {
-  hostsStatuses: Record<string, { code?: string; message?: string }>
+  hostsStatuses: HostsStatuses
   hostOkCount: number
   hostErrorCount: number
 }

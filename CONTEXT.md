@@ -42,12 +42,23 @@ Keep them straight — they bump different fields and fire on different events.
 Language for scoping `global-query` results to what a caller may see. Two
 identifiers exist for a sensor and they are not interchangeable.
 
-- **Host ID** — the operator-chosen identifier under which `global-query` knows
-  a sensor. The only identifier authorization uses.
-  _Avoid_: endpoint key, host name.
+- **Host ID** — the sensor's machine ID, which it reports as `host_id` in
+  every result row. `global-query` knows a sensor under it: the querier config
+  is keyed by it, and it is the only identifier authorization uses. See
+  ADR 0007.
+  _Avoid_: endpoint key, host name, alias.
 
 - **Hostname** — what a sensor reports about itself; it appears in result rows.
   Never an authorization input.
+
+- **Registered host** — the hostname the querier config records next to a
+  **Host ID** (`host`). A selector for queries and a label in
+  `hosts_statuses`, never an identity; it may differ from the **Hostname**
+  the sensor reports.
+
+- **Registry** — the querier config seen as the list of sensors
+  `global-query` knows: one entry per sensor, keyed by **Host ID**.
+  _Avoid_: endpoint list.
 
 - **Principal** — the opaque, non-secret identity of the caller. Used for audit
   only, never for the authorization decision.
@@ -71,16 +82,19 @@ Relationships:
 - A **Scope** belongs to one **Principal** and contains zero or more **Host IDs**.
 - A **Scoped query** reaches only the **Host IDs** in its **Scope**; the others
   are dropped silently and never appear in the result.
-- A sensor has one or more **Host IDs**. A query counts it once and reports its
-  errors under the first configured of the requested **Host IDs**; a **Scope** matches each **Host ID** on
-  its own.
+- A sensor has exactly one **Host ID**. The query runner verifies each result
+  against the **Host ID** it was queried under and drops one whose rows report
+  another; a sensor listed twice in the **Registry** is therefore counted once.
+- A **Registered host** selects zero or more **Host IDs**; a **Scope** narrows
+  the selection afterwards, so a hostname never widens a **Scope**.
 
 Flagged ambiguities:
 
 - "tenant" was used for a group of principals sharing a fleet — resolved: it is
   not a goProbe concept. How principals group is internal to an **Authorizer**.
 - "host" was used for both **Host ID** and **Hostname** — resolved: these are
-  distinct namespaces and can differ for the same sensor.
+  distinct namespaces and can differ for the same sensor. In the querier config
+  and in `hosts_statuses`, `host` is the **Registered host**.
 
 ## Query attributes
 
