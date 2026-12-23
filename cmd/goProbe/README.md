@@ -50,6 +50,30 @@ The `interfaces` section of the configuration file is watched by goProbe and rel
 
 All other changes to the configuration _require a restart of goProbe_.
 
+### Host ID
+
+A sensor reports its host ID as `host_id` in result rows. It is the content of the first of these files that can be read, looked up on every query:
+
+1. `/etc/machine-id` (Linux)
+2. `/var/lib/dbus/machine-id` (Linux)
+3. `<db.path>/host.id`, created with a random ID by the first query that finds none of the three
+
+If none can be read or created, the host ID is `UNKNOWN`. To look up the host ID of a sensor, read the `host_id` it reports; the files above may be absent or differ inside a container.
+
+The host ID belongs to the operating system installation, not to the hardware:
+
+| Event | Host ID |
+|-|-|
+| Hardware is replaced, or the system disk moves to another machine | unchanged |
+| The operating system is reinstalled | new |
+| A disk or VM image is cloned with its machine ID | shared by all clones |
+| `host.id` is the source and `db.path` is lost | new |
+
+Update everything that refers to a sensor by its `host_id`, such as the `global-query` querier configuration and [scopes](../global-query/README.md#authorization), when it changes.
+
+- **Images:** give every clone its own machine ID, e.g. with `systemd-machine-id-setup` at first boot. An `/etc/machine-id` that is empty or contains `uninitialized` is reported as it is, so goProbe must not serve queries before the file holds an ID.
+- **Containers:** mount the host's `/etc/machine-id` read-only, or keep `db.path` on a persistent volume if the image has no machine ID.
+
 ## API
 
 If `api.addr` is set (a `host:port` or a `unix:/path` socket), goProbe spawns a command-and-control HTTP API server, to provide access to its internal state as well as a query API to query data from the goDB database to which it writes.
