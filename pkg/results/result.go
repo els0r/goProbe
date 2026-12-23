@@ -311,10 +311,14 @@ func (hs HostsStatuses) Print(w io.Writer) error {
 	header := []string{"#", "host_id", "host", "status", "message"}
 	fmtStr := sep + strings.Join([]string{"%d", "%s", "%s", "%s", "%s"}, sep) + sep + "\n"
 
-	fmt.Fprintln(tw, sep+strings.Join(header, sep)+sep)
+	if _, err := fmt.Fprintln(tw, sep+strings.Join(header, sep)+sep); err != nil {
+		return err
+	}
 
 	for i, host := range hosts {
-		fmt.Fprintf(tw, fmtStr, i+1, host.HostID, host.Host, host.Code, host.Message)
+		if _, err := fmt.Fprintf(tw, fmtStr, i+1, host.HostID, host.Host, host.Code, host.Message); err != nil {
+			return err
+		}
 	}
 
 	return tw.Flush()
