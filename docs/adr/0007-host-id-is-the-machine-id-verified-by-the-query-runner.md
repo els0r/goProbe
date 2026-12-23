@@ -104,6 +104,12 @@ there is one. When the reported hostname differs from the registered one,
   entry is removed.
 - Machines cloned with their machine ID cannot both be registered. They need
   distinct IDs first.
+- The host ID follows the operating system installation, not the hardware
+  ([where it comes from](../../cmd/goProbe/README.md#host-id)). A reinstalled
+  sensor has a new one and returns an error until its registry entry and the
+  scopes that list it are rekeyed. Restoring its `/etc/machine-id` before
+  goProbe serves queries keeps the host ID. Results are not merged by hostname:
+  a hostname is not unique and never an authorization input.
 - Until check-in is authenticated, the registry entry is what binds a host ID
   to an address and a credential. Check-in has to provide its own binding of a
   claimed host ID to the sensor's credential.

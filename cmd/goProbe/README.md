@@ -71,6 +71,7 @@ The host ID belongs to the operating system installation, not to the hardware:
 
 Update everything that refers to a sensor by its `host_id`, such as the `global-query` querier configuration and [scopes](../global-query/README.md#authorization), when it changes.
 
+- **Reinstallation:** to keep the host ID, restore the previous `/etc/machine-id` before goProbe serves queries.
 - **Images:** give every clone its own machine ID, e.g. with `systemd-machine-id-setup` at first boot. An `/etc/machine-id` that is empty or contains `uninitialized` is reported as it is, so goProbe must not serve queries before the file holds an ID.
 - **Containers:** mount the host's `/etc/machine-id` read-only, or keep `db.path` on a persistent volume if the image has no machine ID.
 
