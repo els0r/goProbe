@@ -1,6 +1,7 @@
 package distributed
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -464,6 +465,168 @@ func TestHostIDs_ResultsOutsideQueriedListDiscarded(t *testing.T) {
 			require.Len(t, res.Rows, 1)
 			require.Equal(t, uint64(10), res.Rows[0].Counters.BytesRcvd)
 		})
+	}
+}
+
+// registeredScriptedQuerier is a scriptedQuerier whose configuration registers a hostname
+// for each host ID
+type registeredScriptedQuerier struct {
+	*scriptedQuerier
+
+	hostnames map[hosts.ID]string
+}
+
+func (r *registeredScriptedQuerier) HostIDsFor(hostname string) hosts.Hosts {
+	var ids hosts.Hosts
+
+	for id, name := range r.hostnames {
+		if name == hostname {
+			ids = append(ids, id)
+		}
+	}
+
+	return ids
+}
+
+func (r *registeredScriptedQuerier) HostnameOf(id hosts.ID) (string, bool) {
+	hostname, registered := r.hostnames[id]
+
+	return hostname, registered
+}
+
+// TestHostIDs_Canceled_UnansweredReportedNoLateData pins that a query canceled while sensors
+// are still answering keeps the results accepted before the cancellation, reports every
+// queried host ID still without a result as an error labelled with its registered hostname,
+// takes no result after the cancellation and streams no partial result after it
+func TestHostIDs_Canceled_UnansweredReportedNoLateData(t *testing.T) {
+	const (
+		hostH1, hostH2 = "edge-1", "edge-2"
+		bytesH1        = 10
+	)
+
+	tests := []struct {
+		name     string
+		answered bool
+	}{
+		{name: "after one answer", answered: true},
+		{name: "before any answer"},
+	}
+	for _, tt := range tests {
+		for _, mode := range []string{"plain", "streaming"} {
+			t.Run(tt.name+"/"+mode, func(t *testing.T) {
+				rm := hosts.NewResolverMap()
+				rm.Set("string", &mockResolver{out: hosts.Hosts{"h1", "h2"}})
+
+				// unbuffered: a send returns only once the runner took the result, and the
+				// runner sees no result pending when the query is canceled
+				rc := make(chan *results.Result)
+				kc := make(chan struct{})
+				sq := &registeredScriptedQuerier{
+					scriptedQuerier: &scriptedQuerier{rc: rc, kc: kc},
+					hostnames:       map[hosts.ID]string{"h1": hostH1, "h2": hostH2},
+				}
+				qr := NewQueryRunner(rm, sq)
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				var (
+					canceled       atomic.Bool
+					partials       []partialSnapshot
+					lateParts      atomic.Int64
+					partialEmitted = make(chan struct{}, 1)
+				)
+
+				send := sse.Sender(func(msg sse.Message) error {
+					partial, ok := msg.Data.(*api.PartialResult)
+					if !ok {
+						return nil
+					}
+
+					if canceled.Load() {
+						lateParts.Add(1)
+					}
+
+					snapshot := partialSnapshot{bytes: partial.Summary.Totals.BytesRcvd}
+					for _, row := range partial.Rows {
+						snapshot.hostIDs = append(snapshot.hostIDs, row.Labels.HostID)
+					}
+
+					partials = append(partials, snapshot)
+
+					partialEmitted <- struct{}{}
+
+					return nil
+				})
+
+				go func() {
+					if tt.answered {
+						valid := makeResult("h1", "eth0", bytesH1, 1)
+						valid.Summary.Totals = valid.Rows[0].Counters
+
+						rc <- valid
+
+						// in streaming mode the result is fully processed once its partial
+						// result is out
+						if mode == "streaming" {
+							<-partialEmitted
+						}
+					}
+
+					canceled.Store(true)
+					cancel()
+				}()
+
+				var (
+					res *results.Result
+					err error
+				)
+
+				if mode == "streaming" {
+					res, err = qr.RunStreaming(ctx, runArgs("h1,h2", "plain"), send)
+				} else {
+					res, err = qr.Run(ctx, runArgs("h1,h2", "plain"))
+				}
+
+				require.NoError(t, err)
+
+				// the runner no longer takes results: a late one for h2 finds no reader
+				late := makeResult("h2", "eth0", 1000, 1)
+				late.Summary.Totals = late.Rows[0].Counters
+
+				select {
+				case rc <- late:
+					t.Fatal("runner took a result after the query was canceled")
+				default:
+				}
+
+				require.Zero(t, lateParts.Load(), "partial results streamed after the cancellation")
+				require.Len(t, res.HostsStatuses, 2)
+				require.Equal(t, results.Status{
+					Code: types.StatusError, Message: errNoResult.Error(), Host: hostH2,
+				}, res.HostsStatuses["h2"])
+
+				if !tt.answered {
+					require.Equal(t, results.Status{
+						Code: types.StatusError, Message: errNoResult.Error(), Host: hostH1,
+					}, res.HostsStatuses["h1"])
+					require.Empty(t, res.Rows)
+					require.Zero(t, res.Summary.Totals.BytesRcvd)
+					require.Empty(t, partials)
+
+					return
+				}
+
+				require.Equal(t, results.Status{Code: types.StatusOK, Host: hostH1}, res.HostsStatuses["h1"])
+				require.Len(t, res.Rows, 1)
+				require.Equal(t, "h1", res.Rows[0].Labels.HostID)
+				require.Equal(t, uint64(bytesH1), res.Summary.Totals.BytesRcvd)
+
+				if mode == "streaming" {
+					require.Equal(t, []partialSnapshot{{hostIDs: []string{"h1"}, bytes: bytesH1}}, partials)
+				}
+			})
+		}
 	}
 }
 
