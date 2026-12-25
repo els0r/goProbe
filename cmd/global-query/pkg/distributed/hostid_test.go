@@ -338,10 +338,17 @@ func TestHostIDs_PartialResults_NeverIncludeDroppedData(t *testing.T) {
 func TestHostIDs_HostsStatusesWrittenByRunner(t *testing.T) {
 	for _, mode := range runModes {
 		t.Run(mode.name, func(t *testing.T) {
+			// a sensor without data in the queried time range keeps the status it reports
+			missingData := results.New()
+			missingData.Status = results.Status{Code: types.StatusMissingData, Message: results.ErrorDataMissing.Error()}
+			missingData.HostsStatuses["edge-c"] = results.Status{Code: types.StatusOK}
+
 			sensorA := startStubSensor(t, sensorResult(hostA, idA, 10))
+			sensorC := startStubSensor(t, missingData)
 			qr := newRegistryRunner(t, []string{
 				registryEntry(idA, hostA, sensorA.addr),
 				registryEntry(idB, hostB, unusedAddr(t)),
+				registryEntry("missing-data-id", "edge-c", sensorC.addr),
 				registryEntry("unlabelled-id", "", unusedAddr(t)),
 			})
 
@@ -351,8 +358,10 @@ func TestHostIDs_HostsStatusesWrittenByRunner(t *testing.T) {
 			res, err := mode.run(qr, t.Context(), args)
 			require.NoError(t, err)
 
-			require.Len(t, res.HostsStatuses, 3)
+			require.Len(t, res.HostsStatuses, 4)
 			require.Equal(t, results.Status{Code: types.StatusOK, Host: hostA}, res.HostsStatuses[idA])
+			require.Equal(t, results.Status{Code: types.StatusMissingData, Message: results.ErrorDataMissing.Error(), Host: "edge-c"},
+				res.HostsStatuses["missing-data-id"])
 			require.Equal(t, types.StatusError, res.HostsStatuses[idB].Code)
 			require.Equal(t, hostB, res.HostsStatuses[idB].Host)
 			require.NotEmpty(t, res.HostsStatuses[idB].Message)
