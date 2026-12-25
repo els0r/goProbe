@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -29,7 +30,16 @@ var (
 	errNoMachineIDSource = errors.New("no machine ID source available on this platform")
 )
 
-var runtimeID string
+var (
+	runtimeID string
+
+	// fallbackMu serializes access to host.id within this process, so that concurrent first
+	// queries agree on one ID even if the filesystem does not support hard links
+	fallbackMu sync.Mutex
+
+	// linkFile is a variable so that tests can simulate filesystems without hard links
+	linkFile = os.Link
+)
 
 func init() {
 	runtimeID = generateRuntimeID()
@@ -90,11 +100,17 @@ func fallbackHostID(basePath string) (string, error) {
 		return UnknownID, err
 	}
 
-	// Attempt to read the fallback ID. An existing but empty or invalid file is never
-	// overwritten: the operator decides on the identity of the sensor
-	fallbackIDPath := filepath.Join(basePath, fallbackIDFileName)
+	fallbackMu.Lock()
+	defer fallbackMu.Unlock()
 
-	id, err := readHostIDFile(fallbackIDPath)
+	return readOrCreateHostID(filepath.Join(basePath, fallbackIDFileName))
+}
+
+// readOrCreateHostID reads the host ID from path, generating it only if the file does not
+// exist. An existing but empty or invalid file is never overwritten: the operator decides on
+// the identity of the sensor
+func readOrCreateHostID(path string) (string, error) {
+	id, err := readHostIDFile(path)
 	if err == nil {
 		return id, nil
 	}
@@ -104,7 +120,7 @@ func fallbackHostID(basePath string) (string, error) {
 	}
 
 	// Fallback ID does not yet exist, generate it
-	return createFallbackHostID(fallbackIDPath)
+	return createFallbackHostID(path)
 }
 
 // createFallbackHostID generates a new host ID and stores it in a newly created file at path.
@@ -115,7 +131,7 @@ func createFallbackHostID(path string) (string, error) {
 		return UnknownID, fmt.Errorf("failed to generate new fallback host ID: %w", err)
 	}
 
-	if err := writeNewFile(path, newID); err != nil {
+	if err := publishNewFile(path, newID); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return readHostIDFile(path)
 		}
@@ -126,22 +142,62 @@ func createFallbackHostID(path string) (string, error) {
 	return newID, nil
 }
 
-// writeNewFile writes data to path, failing with fs.ErrExist if the file already exists.
-// A file that was created but could not be written completely is removed again
-func writeNewFile(path, data string) error {
+// publishNewFile atomically creates path holding data, failing with fs.ErrExist if it already
+// exists. The data is synced to a temporary file that is then hard-linked to path, so other
+// processes never observe (and a crash never leaves) an incomplete file at path.
+// If hard links are not supported, it falls back to createExclusive
+func publishNewFile(path, data string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), fallbackIDFileName+".tmp-*") // created with mode 0600
+	if err != nil {
+		// Name the requested file instead of the random temporary one
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			pathErr.Path = path
+		}
+
+		return err
+	}
+
+	tmpPath := f.Name()
+	defer func() {
+		_ = os.Remove(tmpPath)
+	}()
+
+	if err := writeSyncClose(f, data); err != nil {
+		return err
+	}
+
+	if err := linkFile(tmpPath, path); err == nil || errors.Is(err, fs.ErrExist) {
+		return err
+	}
+
+	return createExclusive(path, data)
+}
+
+// createExclusive creates path and writes data to it, failing with fs.ErrExist if it already
+// exists. Unlike publishNewFile it is not atomic: another process may observe the file (and a
+// crash may leave it) incomplete. If writing fails, the file is removed again
+func createExclusive(path, data string) error {
 	f, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, fallbackIDFileMode)
 	if err != nil {
 		return err
 	}
 
-	_, writeErr := f.WriteString(data)
-
-	closeErr := f.Close()
-	if writeErr == nil && closeErr == nil {
-		return nil
+	if err := writeSyncClose(f, data); err != nil {
+		return errors.Join(err, os.Remove(path))
 	}
 
-	return errors.Join(writeErr, closeErr, os.Remove(path))
+	return nil
+}
+
+// writeSyncClose writes data to f, syncs it to stable storage and closes f in any case
+func writeSyncClose(f *os.File, data string) error {
+	_, err := f.WriteString(data)
+	if err == nil {
+		err = f.Sync()
+	}
+
+	return errors.Join(err, f.Close())
 }
 
 // readHostIDFile reads a host ID from path and validates it. The error names the
