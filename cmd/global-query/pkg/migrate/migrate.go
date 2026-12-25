@@ -36,6 +36,8 @@ const (
 	hostKey = "host"
 	// uninitializedID is the content of /etc/machine-id before systemd initialized it
 	uninitializedID = "uninitialized"
+	// nullTag is the YAML tag of a null value
+	nullTag = "!!null"
 )
 
 // ErrNotMapping denotes a querier config that is not a mapping of entries
@@ -72,7 +74,8 @@ type Unconverted struct {
 	Reason string
 }
 
-// Report lists what happened to each entry, in the order of the querier config
+// Report lists what happened to each entry, in the order of the querier config. Entries merged
+// into the config root come last, sorted by key
 type Report struct {
 	Converted []Conversion
 	// Unchanged lists the entries already keyed by the host ID their sensor reports
@@ -109,8 +112,10 @@ func (r *Report) Print(w io.Writer) error {
 
 // entry is one entry of the querier config
 type entry struct {
-	key   string
-	value map[string]any
+	key string
+	// settings are the entry's settings as written, with merges resolved. They are nil for a
+	// key without a value
+	settings map[string]yaml.Node
 
 	// hostID is the host ID the sensor reports, valid if reason is empty
 	hostID string
@@ -149,8 +154,10 @@ func Migrate(ctx context.Context, r io.Reader, queryFn QueryFunc, maxConcurrent 
 	return out, report, nil
 }
 
-// readEntries returns the entries of the querier config in document order, with their values
-// as written (key files are not read)
+// readEntries returns the entries of the querier config with their settings as written (key files
+// are not read). The YAML decoder resolves merges, on the root and in entries, so the entries are
+// the ones apiclient.ReadConfig returns: those of the root in document order, then the merged ones
+// sorted by key
 func readEntries(data []byte) ([]*entry, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
@@ -166,17 +173,66 @@ func readEntries(data []byte) ([]*entry, error) {
 		return nil, ErrNotMapping
 	}
 
-	entries := make([]*entry, 0, len(root.Content)/2)
-	for i := 0; i+1 < len(root.Content); i += 2 {
-		e := &entry{key: root.Content[i].Value}
-		if err := root.Content[i+1].Decode(&e.value); err != nil {
-			return nil, fmt.Errorf("failed to decode querier config entry %q: %w", e.key, err)
+	var values map[string]yaml.Node
+	if err := root.Decode(&values); err != nil {
+		return nil, fmt.Errorf("failed to decode querier config: %w", err)
+	}
+
+	entries := make([]*entry, 0, len(values))
+
+	for _, key := range entryKeys(root, values) {
+		e, value := &entry{key: key}, values[key]
+		if err := value.Decode(&e.settings); err != nil {
+			return nil, fmt.Errorf("failed to decode querier config entry %q: %w", key, err)
 		}
 
 		entries = append(entries, e)
 	}
 
 	return entries, nil
+}
+
+// entryKeys returns the keys of values: the ones written in root in document order, then the
+// others sorted
+func entryKeys(root *yaml.Node, values map[string]yaml.Node) []string {
+	keys := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+
+	for i := 0; i < len(root.Content); i += 2 {
+		key := resolveAlias(root.Content[i]).Value
+
+		_, exists := values[key]
+		_, dup := seen[key]
+
+		if !exists || dup {
+			continue
+		}
+
+		seen[key] = struct{}{}
+
+		keys = append(keys, key)
+	}
+
+	written := len(keys)
+
+	for key := range values {
+		if _, exists := seen[key]; !exists {
+			keys = append(keys, key)
+		}
+	}
+
+	slices.Sort(keys[written:])
+
+	return keys
+}
+
+// resolveAlias returns the node n refers to if it is an alias, n otherwise
+func resolveAlias(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+
+	return n
 }
 
 // queryAll queries the sensor of every entry and records the host ID it reports, or the
@@ -193,7 +249,7 @@ func queryAll(ctx context.Context, entries []*entry, configs map[string]*apiclie
 	for _, e := range entries {
 		cfg := configs[e.key]
 		if cfg == nil {
-			e.reason = "entry has no endpoint settings"
+			e.reason = "entry has no settings: set its addr"
 			continue
 		}
 
@@ -280,26 +336,28 @@ func classify(entries []*entry) *Report {
 	return report
 }
 
-// encode writes the entries in document order: converted entries under their host ID with
+// encode writes the entries in the order of entries: converted entries under their host ID with
 // the former key as host, unless they have one, and all others under their key
 func encode(entries []*entry) ([]byte, error) {
 	root := &yaml.Node{Kind: yaml.MappingNode}
 
 	for _, e := range entries {
-		key, value := e.key, e.value
+		key := e.key
 		if e.reason == "" && e.hostID != e.key {
 			key = e.hostID
-			if _, hasHost := value[hostKey]; !hasHost {
-				value[hostKey] = e.key
+
+			host := e.settings[hostKey]
+			if h := resolveAlias(&host); h.Value == "" || h.ShortTag() == nullTag {
+				e.settings[hostKey] = *stringNode(e.key)
 			}
 		}
 
-		valueNode, err := entryNode(value)
+		value, err := entryNode(e.settings)
 		if err != nil {
 			return nil, fmt.Errorf("failed to encode querier config entry %q: %w", e.key, err)
 		}
 
-		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, valueNode)
+		root.Content = append(root.Content, stringNode(key), value)
 	}
 
 	var buf bytes.Buffer
@@ -318,10 +376,15 @@ func encode(entries []*entry) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// entryNode returns the mapping node of an entry's value, host first and the other keys sorted
-func entryNode(value map[string]any) (*yaml.Node, error) {
-	keys := make([]string, 0, len(value))
-	for k := range value {
+// entryNode returns the node of an entry's settings, host first and the others sorted. An entry
+// without settings stays a key without a value: apiclient.ReadConfig rejects an empty mapping
+func entryNode(settings map[string]yaml.Node) (*yaml.Node, error) {
+	if settings == nil {
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: nullTag}, nil
+	}
+
+	keys := make([]string, 0, len(settings))
+	for k := range settings {
 		if k != hostKey {
 			keys = append(keys, k)
 		}
@@ -329,20 +392,51 @@ func entryNode(value map[string]any) (*yaml.Node, error) {
 
 	slices.Sort(keys)
 
-	if _, hasHost := value[hostKey]; hasHost {
+	if _, hasHost := settings[hostKey]; hasHost {
 		keys = append([]string{hostKey}, keys...)
 	}
 
 	node := &yaml.Node{Kind: yaml.MappingNode}
 
 	for _, k := range keys {
-		var v yaml.Node
-		if err := v.Encode(value[k]); err != nil {
+		setting := settings[k]
+
+		value, err := settingNode(&setting)
+		if err != nil {
 			return nil, err
 		}
 
-		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, &v)
+		node.Content = append(node.Content, stringNode(k), value)
 	}
 
 	return node, nil
+}
+
+// settingNode returns the node of a setting without aliases, anchors and comments. A scalar
+// keeps the text it is written with: a key or token like 0123 or 1e5 is not a number
+func settingNode(setting *yaml.Node) (*yaml.Node, error) {
+	setting = resolveAlias(setting)
+	if setting.Kind == yaml.ScalarNode {
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: setting.Tag, Value: setting.Value, Style: setting.Style}, nil
+	}
+
+	// not a setting of an entry, all of which are scalars
+	var (
+		v    any
+		node yaml.Node
+	)
+
+	if err := setting.Decode(&v); err != nil {
+		return nil, err
+	}
+
+	if err := node.Encode(v); err != nil {
+		return nil, err
+	}
+
+	return &node, nil
+}
+
+func stringNode(value string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
 }

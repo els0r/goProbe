@@ -37,9 +37,10 @@ prints the config rekeyed by the host_id each sensor reports to stdout, with the
 as host. The mapping and the entries left under their key, with the reason, go to stderr.
 The querier config itself is not modified. Comments, anchors and aliases are not preserved.
 
-An entry is left unconverted if its sensor is unreachable, returns no rows in the window,
-reports an empty, UNKNOWN or uninitialized host ID or mixed host IDs, or reports a host ID
-another entry is keyed by or claimed first. The command then exits with an error.`,
+An entry is left unconverted if it has no settings, or if its sensor is unreachable, returns
+no rows in the window, reports an empty, UNKNOWN or uninitialized host ID or mixed host IDs, or
+reports a host ID another entry is keyed by or claimed first. The command then exits with an
+error.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// stdout carries the config: logs go to stderr

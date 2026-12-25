@@ -218,6 +218,90 @@ edge-b-alias:
 	require.Equal(t, []string{idA, "edge-a-alias", idB, "edge-b-alias"}, keys)
 }
 
+// TestMigrate_OutputLoads checks that a config the querier accepts is migrated to one it accepts,
+// with the same entries except for the converted ones
+func TestMigrate_OutputLoads(t *testing.T) {
+	addrA, addrB, refused := startStubSensor(t, idA).addr, startStubSensor(t, idB).addr, unusedAddr(t)
+
+	tests := []struct {
+		name        string
+		config      string
+		converted   []Conversion
+		unconverted []string
+		out         string
+	}{
+		{
+			name:        "entry without a value",
+			config:      "edge-x:\nedge-a:\n  addr: " + addrA + "\n",
+			converted:   []Conversion{{Key: "edge-a", HostID: idA}},
+			unconverted: []string{"edge-x"},
+			out:         "edge-x:\n" + idA + ":\n  host: edge-a\n  addr: " + addrA + "\n",
+		},
+		{
+			name: "entries merged into the root",
+			config: fmt.Sprintf("<<: {sensor-c: {addr: %[3]q}, sensor-b: {addr: %[2]q}, sensor-a: {addr: %[3]q}}\nsensor-a:\n  addr: %[1]s\n",
+				addrA, addrB, refused),
+			converted:   []Conversion{{Key: "sensor-a", HostID: idA}, {Key: "sensor-b", HostID: idB}},
+			unconverted: []string{"sensor-c"},
+			out: fmt.Sprintf("%s:\n  host: sensor-a\n  addr: %s\n%s:\n  host: sensor-b\n  addr: %q\nsensor-c:\n  addr: %q\n",
+				idA, addrA, idB, addrB, refused),
+		},
+		{
+			name: "aliases, comments and an empty host",
+			config: fmt.Sprintf("edge-a: # first\n  host: \"\"\n  addr: &addr %s # shared\n  token: &token abc\nedge-x:\n  addr: %s\n  token: *token\nedge-y:\n  addr: *addr\n",
+				addrA, refused),
+			converted:   []Conversion{{Key: "edge-a", HostID: idA}},
+			unconverted: []string{"edge-x", "edge-y"},
+			out: fmt.Sprintf("%s:\n  host: edge-a\n  addr: %s\n  token: abc\nedge-x:\n  addr: %s\n  token: abc\nedge-y:\n  addr: %s\n",
+				idA, addrA, refused, addrA),
+		},
+		{
+			name:      "null host",
+			config:    "edge-a:\n  host: ~\n  addr: " + addrA + "\n",
+			converted: []Conversion{{Key: "edge-a", HostID: idA}},
+			out:       idA + ":\n  host: edge-a\n  addr: " + addrA + "\n",
+		},
+		{
+			name: "credentials that look like numbers and dates",
+			config: fmt.Sprintf("edge-a:\n  addr: %s\n  key: 0123\n  token: 2024-01-02\nedge-x:\n  addr: %s\n  key: 1e5\n",
+				addrA, refused),
+			converted:   []Conversion{{Key: "edge-a", HostID: idA}},
+			unconverted: []string{"edge-x"},
+			out: fmt.Sprintf("%s:\n  host: edge-a\n  addr: %s\n  key: 0123\n  token: 2024-01-02\nedge-x:\n  addr: %s\n  key: 1e5\n",
+				idA, addrA, refused),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, report := migrate(t, tt.config)
+
+			// the output is a querier config global-query starts with, holding the same entries
+			want, err := apiclient.ReadConfig(strings.NewReader(tt.config))
+			require.NoError(t, err)
+
+			for _, c := range tt.converted {
+				want[c.Key].Host = c.Key
+				want[c.HostID] = want[c.Key]
+				delete(want, c.Key)
+			}
+
+			got, err := apiclient.ReadConfig(strings.NewReader(out))
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+
+			require.Equal(t, tt.out, out)
+			require.Equal(t, tt.converted, report.Converted)
+
+			var unconverted []string
+			for _, u := range report.Unconverted {
+				unconverted = append(unconverted, u.Key)
+			}
+
+			require.Equal(t, tt.unconverted, unconverted)
+		})
+	}
+}
+
 func TestMigrate_InvalidConfig(t *testing.T) {
 	for name, config := range map[string]string{
 		"not a mapping": "- addr: localhost:8145\n",
