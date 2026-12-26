@@ -52,13 +52,17 @@ All other changes to the configuration _require a restart of goProbe_.
 
 ### Host ID
 
-A sensor reports its host ID as `host_id` in result rows. It is the content of the first of these files that can be read, looked up on every query:
+A sensor reports its host ID as `host_id` in result rows. It is the first valid ID in these files, looked up in this order on every query:
 
 1. `/etc/machine-id` (Linux)
 2. `/var/lib/dbus/machine-id` (Linux)
-3. `<db.path>/host.id`, created with a random ID by the first query that finds none of the three
+3. `<db.path>/host.id`
 
-If none can be read or created, the host ID is `UNKNOWN`. To look up the host ID of a sensor, read the `host_id` it reports; the files above may be absent or differ inside a container.
+An ID is valid if, after trailing newlines are removed, it consists of exactly 32 lowercase hexadecimal characters and is not all zeros, the format of `machine-id(5)`. A file that cannot be read or holds an invalid ID, for example an empty file or `uninitialized`, is skipped.
+
+If `host.id` does not exist, the first query that finds no valid machine ID creates it with a random ID. An existing `host.id` is never overwritten: if it is empty or invalid, the host ID is `UNKNOWN` until the operator writes a valid ID to it or removes it, so that the next query creates a new one.
+
+If no file holds a valid ID and `host.id` cannot be created, the host ID is `UNKNOWN`; it is never empty. To look up the host ID of a sensor, read the `host_id` it reports; the files above may be absent or differ inside a container.
 
 The host ID belongs to the operating system installation, not to the hardware:
 
@@ -72,7 +76,7 @@ The host ID belongs to the operating system installation, not to the hardware:
 Update everything that refers to a sensor by its `host_id`, such as the `global-query` querier configuration and [scopes](../global-query/README.md#authorization), when it changes.
 
 - **Reinstallation:** to keep the host ID, restore the previous `/etc/machine-id` before goProbe serves queries.
-- **Images:** give every clone its own machine ID, e.g. with `systemd-machine-id-setup` at first boot. An `/etc/machine-id` that is empty or contains `uninitialized` is reported as it is, so goProbe must not serve queries before the file holds an ID.
+- **Images:** give every clone its own machine ID, e.g. with `systemd-machine-id-setup` at first boot. An `/etc/machine-id` that is empty or contains `uninitialized` is skipped, so a sensor serving queries before the file holds an ID reports the ID of the next valid source, and its host ID changes once the machine ID is set. Start goProbe after the machine ID is set.
 - **Containers:** mount the host's `/etc/machine-id` read-only, or keep `db.path` on a persistent volume if the image has no machine ID.
 
 ## API
