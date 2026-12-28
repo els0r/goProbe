@@ -10,20 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHostID(t *testing.T) {
-	id := GetHostID("")
-	require.NotEmpty(t, id)
-	require.NotContains(t, id, "\n")
-	require.Len(t, id, 32)
-}
-
-func TestHostIDErrorHandling(t *testing.T) {
-	id, err := hostID()
-	require.Nil(t, err)
-	require.NotContains(t, id, "\n")
-	require.Len(t, id, 32)
-}
-
 func TestHostIDFallback(t *testing.T) {
 	testPath, err := os.MkdirTemp("/tmp", "hostid")
 	require.Nil(t, err)

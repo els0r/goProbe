@@ -3,28 +3,9 @@
 
 package info
 
-import (
-	"os"
-	"path/filepath"
-)
-
-const (
-	machineIDPath     = "/etc/machine-id"
-	machineIDDBusPath = "/var/lib/dbus/machine-id"
-)
-
-func hostID() (string, error) {
-
-	// Attempt to read the machine ID from the main file
-	idData, err := os.ReadFile(filepath.Clean(machineIDPath))
-	if err != nil {
-
-		// Fallback to DBus based file
-		idData, err = os.ReadFile(filepath.Clean(machineIDDBusPath))
-		if err != nil {
-			return UnknownID, err
-		}
-	}
-
-	return sanitizeHostID(idData), nil
+// machineIDPaths lists the machine ID files in the order they are consulted.
+// It is a variable so that tests can inject temporary files
+var machineIDPaths = []string{
+	"/etc/machine-id",
+	"/var/lib/dbus/machine-id",
 }
