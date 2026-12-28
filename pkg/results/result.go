@@ -26,7 +26,9 @@ var (
 
 // Result bundles the data rows returned and the query meta information
 type Result struct {
-	// Hostname: from which the result originated
+	// Hostname: from which the result originated. A sensor sets it to its hostname. In the
+	// results a distributed.Querier returns to the query runner, it holds the host ID the
+	// sensor was queried under instead
 	Hostname string `json:"hostname,omitempty" doc:"Hostname from which the result originated" example:"hostA"`
 
 	// Status: the overall status of the result

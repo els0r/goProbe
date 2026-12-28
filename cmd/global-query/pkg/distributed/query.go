@@ -151,12 +151,23 @@ func (q *QueryRunner) run(ctx context.Context, args *query.Args, send sse.Sender
 		q.forwardKeepalives(ctx, keepaliveChan, send, queryArgs.KeepAlive)
 	}
 
-	registry, _ := q.querier.(distributed.QuerierRegistry)
-	finalResult := aggregateResults(ctx, stmt, hostList, registry,
+	finalResult := aggregateResults(ctx, stmt, hostList, q.registry(),
 		resChan, send,
 	)
 
 	return finalResult, nil
+}
+
+// registry returns the registry of the querier, or nil if the querier does not keep one.
+// It is optional: without it, results are verified all the same, but hosts_statuses entries
+// carry no hostname and hostnames are not compared
+func (q *QueryRunner) registry() distributed.QuerierRegistry {
+	registry, ok := q.querier.(distributed.QuerierRegistry)
+	if !ok {
+		return nil
+	}
+
+	return registry
 }
 
 // prepareHostList resolves queryHosts (including the ANY selector) and narrows the result
@@ -276,7 +287,7 @@ var errNoResult = errors.New("no result received")
 
 // aggregator merges verified per-sensor results into a final result
 type aggregator struct {
-	registry    distributed.QuerierRegistry
+	registry    distributed.QuerierRegistry // nil if the querier keeps none
 	stmt        *query.Statement
 	send        sse.Sender
 	finalResult *results.Result
@@ -310,7 +321,10 @@ func (a *aggregator) registeredHost(id hosts.ID) string {
 		return ""
 	}
 
-	hostname, _ := a.registry.HostnameOf(id)
+	hostname, registered := a.registry.HostnameOf(id)
+	if !registered {
+		return ""
+	}
 
 	return hostname
 }
@@ -336,7 +350,10 @@ func (a *aggregator) markUnanswered() {
 }
 
 func (a *aggregator) add(ctx context.Context, qr *results.Result) {
-	id := qr.Hostname
+	// despite its name, the Hostname field of a querier's result holds the host ID the sensor
+	// was queried under (see distributed.Querier). The hostname the sensor reports is only in
+	// the labels of its rows
+	id := hosts.ID(qr.Hostname)
 	logger := logging.FromContext(ctx).With("host_id", id)
 
 	// a result for a host ID that was not queried, or for one already answered, is not

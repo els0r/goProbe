@@ -209,7 +209,7 @@ func (a *APIClientQuerier) prepareQueries(ctx context.Context, hostList hosts.Ho
 		for _, host := range hostList {
 			wl, err := a.createQueryWorkload(ctx, string(host), args, keepaliveChan)
 			if err != nil {
-				logger.Error("failed to create workload", "hostname", host, "error", err)
+				logger.Error("failed to create workload", "host_id", host, "error", err)
 			}
 			workloads <- wl
 		}
@@ -263,13 +263,16 @@ func (a *APIClientQuerier) Query(ctx context.Context, hosts hosts.Hosts, args *q
 						return
 					}
 
-					ctx := logging.WithFields(ctx, slog.String("host", wl.Host))
+					ctx := logging.WithFields(ctx, slog.String("host_id", wl.Host))
 
 					qr, err := wl.Runner.Run(ctx, wl.Args)
 					if err != nil {
 						qr = results.New()
 						qr.SetErr(err)
 					}
+
+					// label the result with the host ID it was queried under, replacing the
+					// hostname the sensor reports
 					qr.Hostname = wl.Host
 
 					out <- qr
@@ -289,7 +292,7 @@ func (a *APIClientQuerier) Query(ctx context.Context, hosts hosts.Hosts, args *q
 
 // queryWorkload denotes an individual workload to perform a query on a remote host
 type queryWorkload struct {
-	Host string
+	Host hosts.ID // host ID the sensor is queried under
 
 	Runner        query.Runner
 	Args          *query.Args

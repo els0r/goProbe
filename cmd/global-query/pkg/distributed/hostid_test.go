@@ -17,6 +17,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/sse"
 	"github.com/els0r/goProbe/v4/internal/logtest"
 	"github.com/els0r/goProbe/v4/pkg/api"
+	"github.com/els0r/goProbe/v4/pkg/distributed"
 	"github.com/els0r/goProbe/v4/pkg/distributed/hosts"
 	"github.com/els0r/goProbe/v4/pkg/query"
 	"github.com/els0r/goProbe/v4/pkg/results"
@@ -689,4 +690,59 @@ func TestHostIDs_HostnameMatch_NotWarned(t *testing.T) {
 	for _, rec := range records() {
 		require.NotEqual(t, msgHostnameMismatch, rec.Msg)
 	}
+}
+
+// A querier need not keep a registry. Its results are verified all the same, with no
+// registered hostname to label statuses with or to compare the reported one to
+func TestHostIDs_QuerierWithoutRegistry_VerifiedUnlabelled(t *testing.T) {
+	type record struct {
+		Msg    string `json:"msg"`
+		HostID string `json:"host_id"`
+	}
+
+	records := logtest.Capture[record](t, logging.LevelInfo)
+
+	// queriers label a result with the host ID it was queried under, not with a hostname
+	match := sensorResult(hostA, idA, 10)
+	match.Hostname = idA
+
+	mismatch := sensorResult(hostB, idA, 20)
+	mismatch.Hostname = idB
+
+	resChan := make(chan *results.Result, 2)
+	resChan <- match
+	resChan <- mismatch
+	close(resChan)
+
+	querier := &scriptedQuerier{rc: resChan}
+	require.NotImplements(t, (*distributed.QuerierRegistry)(nil), querier)
+
+	resolvers := hosts.NewResolverMap()
+	resolvers.Set(stringresolver.Type, stringresolver.NewResolver(true))
+
+	res, err := NewQueryRunner(resolvers, querier).Run(t.Context(), runArgs(idA+","+idB, "plain"))
+	require.NoError(t, err)
+
+	require.Len(t, res.Rows, 1)
+	require.Equal(t, hostA, res.Rows[0].Labels.Hostname)
+
+	require.Len(t, res.HostsStatuses, 2)
+	require.Equal(t, results.Status{Code: types.StatusOK}, res.HostsStatuses[idA])
+	require.Equal(t, types.StatusError, res.HostsStatuses[idB].Code)
+	require.Contains(t, res.HostsStatuses[idB].Message, idA)
+	require.Contains(t, res.HostsStatuses[idB].Message, idB)
+	require.Empty(t, res.HostsStatuses[idB].Host)
+
+	// the log names the sensor by the host ID it was queried under
+	var dropped []string
+
+	for _, rec := range records() {
+		require.NotEqual(t, msgHostnameMismatch, rec.Msg)
+
+		if rec.Msg == "dropping result" {
+			dropped = append(dropped, rec.HostID)
+		}
+	}
+
+	require.Equal(t, []string{idB}, dropped)
 }
