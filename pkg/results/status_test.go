@@ -64,3 +64,38 @@ func TestHostErrorLine(t *testing.T) {
 	require.Equal(t, `Host 77ab01c4f5e returned with error "error": connection refused`,
 		HostErrorLine(HostStatus{HostID: "77ab01c4f5e", Status: Status{Code: types.StatusError, Message: "connection refused"}}))
 }
+
+func TestResult_RejectionErr(t *testing.T) {
+	tests := []struct {
+		name   string
+		result Result
+		want   string
+	}{
+		{name: "no status", result: Result{}},
+		{name: "ok without rows", result: Result{Status: Status{Code: types.StatusOK}}},
+		{name: "empty", result: Result{Status: Status{Code: types.StatusEmpty, Message: ErrorNoResults.Error()}}},
+		{name: "missing data", result: Result{Status: Status{Code: types.StatusMissingData, Message: ErrorDataMissing.Error()}}},
+		{name: "rows", result: Result{Status: Status{Code: types.StatusError}, Rows: Rows{{}}}},
+		{
+			name:   "too many requests",
+			result: Result{Status: Status{Code: types.StatusTooManyRequests, Message: "too many concurrent requests"}},
+			want:   "query rejected: too many concurrent requests",
+		},
+		{
+			name:   "no message",
+			result: Result{Status: Status{Code: types.StatusTooManyRequests}},
+			want:   "query rejected: too many requests",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.result.RejectionErr()
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+
+			require.EqualError(t, err, tt.want)
+		})
+	}
+}

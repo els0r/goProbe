@@ -49,6 +49,13 @@ func startStubSensor(t *testing.T, rowIDs ...string) *stubSensor {
 
 	res.End()
 
+	return startStubSensorResult(t, res)
+}
+
+// startStubSensorResult starts a sensor that answers every query with res
+func startStubSensorResult(t *testing.T, res *results.Result) *stubSensor {
+	t.Helper()
+
 	body, err := json.Marshal(res)
 	require.NoError(t, err)
 
@@ -158,6 +165,11 @@ func TestMigrate_Unconverted(t *testing.T) {
 	}{
 		{name: "unreachable", sensor: unusedAddr, reason: "sensor unreachable"},
 		{name: "no rows", sensor: func(t *testing.T) string { return startStubSensor(t).addr }, reason: "no rows in the query window"},
+		{name: "query rejected", sensor: func(t *testing.T) string {
+			return startStubSensorResult(t, &results.Result{
+				Status: results.Status{Code: types.StatusTooManyRequests, Message: "too many concurrent requests"},
+			}).addr
+		}, reason: "sensor did not run the query, retry: query rejected: too many concurrent requests"},
 		{name: "empty host ID", sensor: func(t *testing.T) string { return startStubSensor(t, "").addr }, reason: "empty host ID"},
 		{name: "UNKNOWN", sensor: func(t *testing.T) string { return startStubSensor(t, "UNKNOWN").addr }, reason: "cannot read a machine ID"},
 		{name: "uninitialized", sensor: func(t *testing.T) string { return startStubSensor(t, "uninitialized").addr }, reason: "not initialized"},

@@ -70,6 +70,26 @@ func (r *Result) Err() error {
 	return r.err
 }
 
+// RejectionErr returns an error if the status of a result without rows says that the query
+// was not run, such as a sensor's answer when it is at its limit of concurrent queries. A
+// result with rows, or one that is empty or lacks data, is an answer
+func (r *Result) RejectionErr() error {
+	if len(r.Rows) > 0 {
+		return nil
+	}
+
+	switch r.Status.Code {
+	case "", types.StatusOK, types.StatusEmpty, types.StatusMissingData:
+		return nil
+	}
+
+	if r.Status.Message == "" {
+		return fmt.Errorf("query rejected: %s", r.Status.Code)
+	}
+
+	return fmt.Errorf("query rejected: %s", r.Status.Message)
+}
+
 // Query stores the kind of query that was run
 type Query struct {
 	// Attributes: the attributes that were queried

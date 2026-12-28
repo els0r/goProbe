@@ -372,6 +372,53 @@ func TestHostIDs_HostsStatusesWrittenByRunner(t *testing.T) {
 	}
 }
 
+// TestHostIDs_RejectedQuery_ReportedAsError pins that a sensor which answers without having run
+// the query, as goProbe does at its limit of concurrent queries, is not taken for one without data
+func TestHostIDs_RejectedQuery_ReportedAsError(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  results.Status
+		message string
+	}{
+		{
+			name:    "too many concurrent requests",
+			status:  results.Status{Code: types.StatusTooManyRequests, Message: "too many concurrent requests"},
+			message: "too many concurrent requests",
+		},
+		{
+			name:    "status without message",
+			status:  results.Status{Code: types.StatusTooManyRequests},
+			message: string(types.StatusTooManyRequests),
+		},
+	}
+	for _, tt := range tests {
+		for _, mode := range runModes {
+			t.Run(tt.name+"/"+mode.name, func(t *testing.T) {
+				sensorA := startStubSensor(t, &results.Result{Status: tt.status})
+				sensorB := startStubSensor(t, sensorResult(hostB, idB, 20))
+				qr := newRegistryRunner(t, []string{
+					registryEntry(idA, hostA, sensorA.addr),
+					registryEntry(idB, hostB, sensorB.addr),
+				})
+
+				res, err := mode.run(qr, t.Context(), runArgs(idA+","+idB, mode.name))
+				require.NoError(t, err)
+
+				require.Len(t, res.HostsStatuses, 2)
+				require.Equal(t, types.StatusError, res.HostsStatuses[idA].Code)
+				require.Contains(t, res.HostsStatuses[idA].Message, tt.message)
+				require.Equal(t, hostA, res.HostsStatuses[idA].Host)
+
+				// the other sensor's answer is unaffected
+				require.Equal(t, results.Status{Code: types.StatusOK, Host: hostB}, res.HostsStatuses[idB])
+				require.Len(t, res.Rows, 1)
+				require.Equal(t, idB, res.Rows[0].Labels.HostID)
+				require.Equal(t, uint64(20), res.Summary.Totals.BytesRcvd)
+			})
+		}
+	}
+}
+
 func TestHostIDs_HostnameSelector(t *testing.T) {
 	const (
 		idA2 = "0c1d2e3f405162738495a6b7c8d9e0f1"

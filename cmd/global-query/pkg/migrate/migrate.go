@@ -277,6 +277,12 @@ func reportedHostID(res *results.Result, err error) (hostID, reason string) {
 		return "", fmt.Sprintf("sensor unreachable: %v", err)
 	}
 
+	if res != nil {
+		if err := res.RejectionErr(); err != nil {
+			return "", fmt.Sprintf("sensor did not run the query, retry: %v", err)
+		}
+	}
+
 	if res == nil || len(res.Rows) == 0 {
 		return "", "sensor returned no rows in the query window: widen it with --window"
 	}

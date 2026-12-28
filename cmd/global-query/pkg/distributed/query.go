@@ -379,6 +379,16 @@ func (a *aggregator) add(ctx context.Context, qr *results.Result) {
 		return
 	}
 
+	// a sensor that did not run the query has not answered it: its data is missing from the
+	// result, which an empty status would hide
+	if err := qr.RejectionErr(); err != nil {
+		a.setStatus(id, types.StatusError, err.Error())
+
+		logger.Error("query rejected by sensor", "error", err)
+
+		return
+	}
+
 	// a sensor answering under a host ID other than its own contributes nothing: neither
 	// its rows nor its totals
 	reportedHost, err := verifyRows(id, qr.Rows)
