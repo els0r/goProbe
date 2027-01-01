@@ -69,13 +69,20 @@ Run commands from repository root.
 
 ## Test Commands
 
-### Full and CI variants
+### Scope for agents
+Test the packages you touched, with the package-level and single-test commands below. Do not run these as part of regular work; they exhaust a development machine, and CI runs them on every pull request (`.github/workflows/ci-pr.yml`):
+- the full test suite (`./...`), with or without `-race`
+- the E2E tests (`pkg/e2etest`), which `./...` includes
+
+Run them locally only when the user explicitly asks for it. Report them as left to CI, not as passed.
+
+### Full and CI variants (CI only)
 - `go test -tags jsoniter -v ./...`
 - `go test -tags jsoniter,slimcap_nomock -v ./...`
 - `CGO_ENABLED=0 go test -tags jsoniter -v ./...`
 - `go test -tags jsoniter -race -v ./...`
 
-### Push workflow variant
+### Push workflow variant (CI only)
 - `go test -tags jsoniter -v $(go list ./... | grep -v /pkg/e2etest)` followed by `go test -tags jsoniter -v ./pkg/e2etest -args -skip-benchmarks` (`-skip-benchmarks` is only defined by `pkg/e2etest`, see below; every other package rejects it, and placed before the package list it keeps `./...` from being read as packages)
 
 ### Package-level testing
@@ -91,7 +98,7 @@ Run commands from repository root.
 ### Discover test names in a package
 - `go test -list . ./pkg/query`
 
-### E2E package specifics (`pkg/e2etest`)
+### E2E package specifics (`pkg/e2etest`, CI only)
 - Package defines custom test-binary flag `-skip-benchmarks`
 - Pass custom flags after `-args`
 - `go test -tags jsoniter -v ./pkg/e2etest -args -skip-benchmarks`
@@ -215,8 +222,8 @@ A release is an annotated tag `vX.Y.Z[-rc.N]` pushed from `main`, by `scripts/re
 ## Agent Completion Checklist
 1. For non-trivial changes, state a brief approach before implementation.
 2. Run `gofmt`/`goimports` on changed Go files.
-3. Run focused tests for touched packages.
-4. Run at least one CI-equivalent build/test command with relevant tags.
+3. Run focused tests for touched packages. Leave the full suite, its `-race` run and the E2E tests to CI (see "Scope for agents").
+4. Run at least one CI-equivalent build command with relevant tags.
 5. Update docs/examples when behavior, APIs, or flags change.
 6. If generators are affected, run `go generate` and re-test impacted packages.
 7. Report exactly which verification commands were run.
