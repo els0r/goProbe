@@ -97,6 +97,7 @@ Next to the `api.authn` and `api.authz` keys described below, the configuration 
 | Key                     | Default          | Meaning                                                    |
 |-------------------------|------------------|------------------------------------------------------------|
 | `server.addr`           | `localhost:8145` | Address to which the server binds                          |
+| `server.observability_addr` | `""`       | Address of a [separate listener](#profiling) for `/debug/pprof` (empty: served on `server.addr`) |
 | `server.cors_origins`   | none             | Allowed CORS origins for browser clients (empty: allow none) |
 | `hosts.resolver.type`   | `string`         | Resolver used for the hosts resolution query               |
 | `hosts.resolvers`       | none             | List of additional resolvers, each with `type` and `config` (path to its configuration file) |
@@ -108,6 +109,22 @@ Next to the `api.authn` and `api.authz` keys described below, the configuration 
 | `logging.destination`   | `""`             | Logging destination file path (empty for stdout)           |
 
 Except for `hosts.resolvers`, every key is also a flag of the same name. The `server.*`, `api.authn.*`, `api.authz.*`, `profiling.enabled` and `openapi.spec-outfile` flags belong to the `server` subcommand and must follow `server` on the command line.
+
+### Profiling
+
+`profiling.enabled` serves runtime profiles under `/debug/pprof`. By default, they are served on `server.addr`, where `api.authn` keys do not protect them.
+
+Set `server.observability_addr` to a `host:port` or a `unix:/path` socket to serve them at that address only; `server.addr` then answers `404` for `/debug/pprof`. The listener has no authentication or encryption: bind it to a loopback or management address, or to a unix socket, with restricted access. It serves profiles only; `global-query` has no `/metrics` endpoint.
+
+```yaml
+server:
+  addr: 192.0.2.20:8145
+  observability_addr: localhost:6060
+profiling:
+  enabled: true
+```
+
+`global-query` refuses to start if `server.observability_addr` equals `server.addr`, or if it is set while `profiling.enabled` is off.
 
 ## Authentication
 

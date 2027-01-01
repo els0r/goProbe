@@ -37,6 +37,7 @@ func serverCommand() (*cobra.Command, error) {
 	pflags := serverCmd.PersistentFlags()
 
 	pflags.String(conf.ServerAddr, conf.DefaultServerAddr, "address to which the server binds")
+	pflags.String(conf.ServerObservabilityAddr, "", "address (host:port or unix:/path) serving /debug/pprof without authentication; restrict access to it (empty = serve it on "+conf.ServerAddr+")")
 	pflags.Duration(conf.ServerShutdownGracePeriod, conf.DefaultServerShutdownGracePeriod, "duration the server will wait during shutdown before forcing shutdown")
 	pflags.StringSlice(conf.ServerCORSOrigins, nil, "allowed CORS origins for browser clients (empty = allow none; recommended in production: set to the frontend origin)")
 
@@ -62,7 +63,7 @@ func serverCommand() (*cobra.Command, error) {
 }
 
 // newAPIServer instantiates the plugins selected by the configuration and builds the API
-// server listening on addr from them
+// server from them. It listens on addr and, if configured, on the observability address
 func newAPIServer(ctx context.Context, addr string) (*gqserver.Server, error) {
 	logger := logging.FromContext(ctx)
 
@@ -98,6 +99,7 @@ func newAPIServer(ctx context.Context, addr string) (*gqserver.Server, error) {
 			logging.LevelFromString(viper.GetString(conf.LogLevel)) == logging.LevelDebug,
 		),
 		server.WithProfiling(viper.GetBool(conf.ProfilingEnabled)),
+		server.WithObservabilityAddr(viper.GetString(conf.ServerObservabilityAddr)),
 		server.WithTracing(viper.GetBool(tracing.TracingEnabledArg)),
 		server.WithCORSOrigins(viper.GetStringSlice(conf.ServerCORSOrigins)...),
 	}, authOpts...)
@@ -150,8 +152,32 @@ func checkKeysFlagWithProfiling(cmd *cobra.Command) error {
 	return nil
 }
 
+var (
+	errObservabilityAddrIsAPI = errors.New(conf.ServerObservabilityAddr + " must differ from " + conf.ServerAddr)
+	errObservabilityNothing   = errors.New(conf.ServerObservabilityAddr + " is set, but there is nothing to serve: enable " + conf.ProfilingEnabled)
+)
+
+// checkObservabilityAddr returns an error if the observability address is set but equals the
+// API address, or if profiling, the only thing it serves, is off
+func checkObservabilityAddr() error {
+	addr := viper.GetString(conf.ServerObservabilityAddr)
+	if addr == "" {
+		return nil
+	}
+	if addr == viper.GetString(conf.ServerAddr) {
+		return errObservabilityAddrIsAPI
+	}
+	if !viper.GetBool(conf.ProfilingEnabled) {
+		return errObservabilityNothing
+	}
+	return nil
+}
+
 func serverEntrypoint(cmd *cobra.Command, _ []string) error {
 	if err := checkKeysFlagWithProfiling(cmd); err != nil {
+		return err
+	}
+	if err := checkObservabilityAddr(); err != nil {
 		return err
 	}
 
@@ -182,9 +208,16 @@ func serverEntrypoint(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	observabilityAddr := viper.GetString(conf.ServerObservabilityAddr)
+	if addr != "" || observabilityAddr == "" {
+		logger.With("addr", addr).Info("starting API server")
+	}
+	if observabilityAddr != "" {
+		logger.With("addr", observabilityAddr).Info("starting observability server")
+	}
+
 	// initializing the server in a goroutine so that it won't block the graceful
 	// shutdown handling below
-	logger.With("addr", addr).Info("starting API server")
 	go func() {
 		err = apiServer.Serve()
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {

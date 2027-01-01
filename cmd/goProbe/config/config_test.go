@@ -37,6 +37,39 @@ func TestAPIConfig_Validate_AuthnKeys(t *testing.T) {
 	}
 }
 
+func TestAPIConfig_Validate_ObservabilityAddr(t *testing.T) {
+	const (
+		apiAddr           = "localhost:8145"
+		observabilityAddr = "localhost:6060"
+	)
+
+	tests := []struct {
+		name     string
+		cfg      APIConfig
+		expected error
+	}{
+		{name: "unset", cfg: APIConfig{Addr: apiAddr}},
+		{name: "unset without API", cfg: APIConfig{}},
+		{name: "metrics only", cfg: APIConfig{Addr: apiAddr, ObservabilityAddr: observabilityAddr, Metrics: true}},
+		{name: "profiling only", cfg: APIConfig{Addr: apiAddr, ObservabilityAddr: observabilityAddr, Profiling: true}},
+		{name: "unix socket", cfg: APIConfig{Addr: apiAddr, ObservabilityAddr: "unix:/var/run/observability", Metrics: true}},
+		{name: "without API", cfg: APIConfig{ObservabilityAddr: observabilityAddr, Metrics: true}},
+		{name: "equal to API address", cfg: APIConfig{Addr: apiAddr, ObservabilityAddr: apiAddr, Metrics: true}, expected: errorObservabilityAddrIsAPI},
+		{name: "nothing to serve", cfg: APIConfig{Addr: apiAddr, ObservabilityAddr: observabilityAddr}, expected: errorObservabilityNothing},
+		{name: "nothing to serve without API", cfg: APIConfig{ObservabilityAddr: observabilityAddr}, expected: errorObservabilityNothing},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.cfg.validate()
+			if tt.expected != nil {
+				require.ErrorIs(t, err, tt.expected)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestValidate(t *testing.T) {
 	var tests = []struct {
 		name        string

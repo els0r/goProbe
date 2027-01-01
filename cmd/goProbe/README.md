@@ -93,7 +93,7 @@ With at least one key configured, every operation except health, ready and info 
 
 - `/-/health`, `/-/ready` and `/-/info`, which the spec declares with `security: []`.
 - The OpenAPI documentation: `/openapi.yaml`, `/openapi.json`, `/docs` and `/schemas`.
-- `/metrics` and `/debug/pprof`. Restrict them at the network level.
+- `/metrics` and `/debug/pprof`. Serve them on a [separate listener](#metrics-and-profiling) or restrict them at the network level.
 
 | Key | Flag | Environment | Meaning |
 |-|-|-|-|
@@ -127,6 +127,28 @@ The clients present a key as follows:
 - [gpctl](../gpctl/): `--server.key-file`.
 
 The clients send the key as-is over any transport. goProbe serves plain HTTP: where the trust boundary requires it, protect the transport, e.g. with a TLS-terminating reverse proxy or ingress, and point the client at its `https://` address.
+
+### Metrics and profiling
+
+`api.metrics` enables Prometheus metrics at `/metrics`, `api.profiling` enables runtime profiles under `/debug/pprof`. Both are off by default. The API listener serves them unless `api.observability_addr` is set.
+
+| Key | Flag | Environment | Meaning |
+|-|-|-|-|
+| `api.observability_addr` | `--api.observability_addr` | `API_OBSERVABILITY_ADDR` | Address of a separate listener for `/metrics` and `/debug/pprof`: a `host:port` or a `unix:/path` socket |
+
+With `api.observability_addr` set, the enabled routes are served at that address only, and the API listener answers `404` for them. The observability listener serves nothing else: no query, status, config or health routes.
+
+The observability listener has no authentication or encryption, and `api.authn` keys do not apply to it. Bind it to a loopback or management address, or to a unix socket, that only the monitoring system can reach.
+
+It does not need the API. With `api.addr` unset, goProbe opens no API listener and serves its metrics only:
+
+```yaml
+api:
+  observability_addr: localhost:6060
+  metrics: true
+```
+
+goProbe refuses to start if `api.observability_addr` equals `api.addr`, or if it is set while both `api.metrics` and `api.profiling` are off.
 
 ### Documentation
 

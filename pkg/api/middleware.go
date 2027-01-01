@@ -10,7 +10,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/els0r/telemetry/logging"
-	"github.com/gin-contrib/pprof"
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/time/rate"
@@ -122,9 +121,4 @@ func RecursionDetectorMiddleware(headerKey, match string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
-}
-
-// RegisterProfiling registers the profiling middleware
-func RegisterProfiling(router *gin.Engine) {
-	pprof.Register(router)
 }

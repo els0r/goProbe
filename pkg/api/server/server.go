@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,7 +19,6 @@ import (
 	"github.com/els0r/goProbe/v4/pkg/distributed/authz"
 	"github.com/els0r/goProbe/v4/pkg/goDB/info"
 	"github.com/els0r/goProbe/v4/pkg/version"
-	"github.com/els0r/telemetry/metrics"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
@@ -73,6 +73,10 @@ type DefaultServer struct {
 	serviceName string // serviceName is the name of the program that serves the API, e.g. global-query
 	addr        string
 
+	// observabilityAddr is the address of the observability listener. If empty, the API router
+	// serves the enabled observability routes
+	observabilityAddr string
+
 	// global rate limiting for queries
 	queryRateLimiter       *rate.Limiter
 	queryRateMaxConcurrent int
@@ -80,11 +84,19 @@ type DefaultServer struct {
 	// authorizer scopes queries to the host IDs a caller may see (nil: queries run unscoped)
 	authorizer authz.Authorizer
 
-	srv    *http.Server
+	// endpoints are the addresses to serve. They are fixed once NewDefault returns, so that
+	// Serve and Shutdown can run concurrently
+	endpoints []endpoint
+
 	router *gin.Engine
 	api    huma.API
+}
 
-	unixSocketFile string
+// endpoint is an address and the HTTP server answering on it
+type endpoint struct {
+	name string // name identifies the endpoint in errors
+	addr string // addr is a host:port or a unix:/path socket
+	srv  *http.Server
 }
 
 // WithDebugMode runs the gin server in debug mode (e.g. not setting the release mode)
@@ -94,14 +106,16 @@ func WithDebugMode(enabled bool) Option {
 	}
 }
 
-// WithProfiling enables runtime profiling endpoints
+// WithProfiling enables the runtime profiling endpoints under /debug/pprof. The API listener
+// serves them unless WithObservabilityAddr is set
 func WithProfiling(enabled bool) Option {
 	return func(server *DefaultServer) {
 		server.profiling = enabled
 	}
 }
 
-// WithMetrics enables prometheus metrics endpoints. The request duration can be provided if they should differ
+// WithMetrics enables the prometheus metrics of API requests and the /metrics endpoint. The API listener
+// serves it unless WithObservabilityAddr is set. The request duration can be provided if they should differ
 // from the default duration buckets
 func WithMetrics(enabled bool, requestDurationBuckets ...float64) Option {
 	return func(server *DefaultServer) {
@@ -115,6 +129,17 @@ func WithMetrics(enabled bool, requestDurationBuckets ...float64) Option {
 func WithMetricsRegistry(reg *prometheus.Registry) Option {
 	return func(server *DefaultServer) {
 		server.metricsRegistry = reg
+	}
+}
+
+// WithObservabilityAddr serves the enabled observability routes (/metrics and /debug/pprof) on
+// a listener of their own and not on the API listener. addr takes the same forms as the API
+// address (host:port or unix:/path). The listener has no middleware and no authentication: bind
+// it to a restricted address. If the API address is empty, it is the only listener. An empty
+// addr leaves the routes on the API listener
+func WithObservabilityAddr(addr string) Option {
+	return func(server *DefaultServer) {
+		server.observabilityAddr = addr
 	}
 }
 
@@ -216,9 +241,6 @@ func NewDefault(serviceName, addr string, opts ...Option) *DefaultServer {
 	router.Use(gin.Recovery())
 	router.Use(s.buildCORSMiddleware())
 
-	// make sure that unix sockets are handled if they are provided
-	s.unixSocketFile = api.ExtractUnixSocket(addr)
-
 	s.router = router
 
 	// get a documented API
@@ -235,6 +257,12 @@ func NewDefault(serviceName, addr string, opts ...Option) *DefaultServer {
 	s.registerInfoRoutes()
 
 	s.registerMiddlewares()
+
+	// without any address, the API is served on ":http" like http.Server.ListenAndServe does
+	if s.addr != "" || s.observabilityAddr == "" {
+		s.endpoints = append(s.endpoints, newEndpoint("API", s.addr, s.router.Handler()))
+	}
+	s.registerObservability()
 
 	return s
 }
@@ -374,45 +402,98 @@ func (server *DefaultServer) registerMiddlewares() {
 	}
 
 	server.router.Use(middlewares...)
-
-	if server.metrics {
-		buckets := prometheus.DefBuckets
-		if len(server.requestDurationBuckets) > 0 {
-			buckets = server.requestDurationBuckets
-		}
-		metrics.NewPrometheus(server.serviceName, "api", server.metricsRegistry).
-			WithRequestDurationBuckets(buckets).
-			Register(server.router)
-	}
-	if server.profiling {
-		api.RegisterProfiling(server.router)
-	}
 }
 
 const headerTimeout = 30 * time.Second
 
-// Serve starts the API server after adding additional (optional) routes
-func (server *DefaultServer) Serve() error {
-	server.srv = &http.Server{
-		Handler:           server.router.Handler(),
-		ReadHeaderTimeout: headerTimeout,
+func newEndpoint(name, addr string, handler http.Handler) endpoint {
+	return endpoint{
+		name: name,
+		addr: addr,
+		srv: &http.Server{
+			Handler:           handler,
+			ReadHeaderTimeout: headerTimeout,
+		},
 	}
-
-	// listen on UNIX socket
-	if server.unixSocketFile != "" {
-		listener, err := net.Listen("unix", server.unixSocketFile)
-		if err != nil {
-			return err
-		}
-		return server.srv.Serve(listener)
-	}
-
-	// listen on address
-	server.srv.Addr = server.addr
-	return server.srv.ListenAndServe()
 }
 
-// Shutdown shuts down the API server
+// listen binds the address of the endpoint
+func (e endpoint) listen() (net.Listener, error) {
+	if socketFile := api.ExtractUnixSocket(e.addr); socketFile != "" {
+		return net.Listen("unix", socketFile)
+	}
+	addr := e.addr
+	if addr == "" {
+		addr = ":http"
+	}
+	return net.Listen("tcp", addr)
+}
+
+// Serve serves the API and, if configured, the observability listener. It binds every address
+// before serving any and blocks until one of the listeners fails or Shutdown is called. If one
+// fails, the others are closed and its error is returned. After Shutdown, the error matches
+// http.ErrServerClosed
+func (server *DefaultServer) Serve() error {
+	listeners, err := server.listen()
+	if err != nil {
+		return err
+	}
+	return server.serve(listeners)
+}
+
+// listen returns one listener per endpoint, in the same order. If an address cannot be bound,
+// no listener is left open
+func (server *DefaultServer) listen() ([]net.Listener, error) {
+	listeners := make([]net.Listener, 0, len(server.endpoints))
+	for _, e := range server.endpoints {
+		listener, err := e.listen()
+		if err != nil {
+			err = fmt.Errorf("failed to open %s listener: %w", e.name, err)
+			for _, open := range listeners {
+				err = errors.Join(err, open.Close())
+			}
+			return nil, err
+		}
+		listeners = append(listeners, listener)
+	}
+	return listeners, nil
+}
+
+// serve serves every endpoint on its listener and returns the first result
+func (server *DefaultServer) serve(listeners []net.Listener) error {
+	errs := make(chan error, len(server.endpoints))
+	for i, e := range server.endpoints {
+		go func() {
+			errs <- fmt.Errorf("%s listener: %w", e.name, e.srv.Serve(listeners[i]))
+		}()
+	}
+
+	err := <-errs
+	if errors.Is(err, http.ErrServerClosed) {
+		// Shutdown is draining the requests in progress: closing a server would cut them off
+		return err
+	}
+
+	for _, e := range server.endpoints {
+		err = errors.Join(err, e.srv.Close())
+	}
+	// every server is closed, so the remaining ones return and have closed their listener.
+	// Their http.ErrServerClosed is left out: callers take it for a regular shutdown
+	for range len(server.endpoints) - 1 {
+		if serr := <-errs; !errors.Is(serr, http.ErrServerClosed) {
+			err = errors.Join(err, serr)
+		}
+	}
+	return err
+}
+
+// Shutdown gracefully shuts down every listener. It may be called before or while Serve runs
 func (server *DefaultServer) Shutdown(ctx context.Context) error {
-	return server.srv.Shutdown(ctx)
+	var err error
+	for _, e := range server.endpoints {
+		if serr := e.srv.Shutdown(ctx); serr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to shut down %s listener: %w", e.name, serr))
+		}
+	}
+	return err
 }

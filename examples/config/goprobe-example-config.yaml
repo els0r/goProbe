@@ -62,6 +62,11 @@ api:
   # addr defines what the API server binds to. This may also be a unix
   # socket.
   addr: "unix:/var/run/goprobe"
+  # observability_addr serves /metrics and /debug/pprof on a listener of their own and not
+  # on addr. It takes a host:port or a unix socket, must differ from addr and works without
+  # addr. The listener has no authentication: bind it to an address with restricted access.
+  # Requires metrics or profiling to be enabled
+  # observability_addr: "localhost:6060"
   # profiling is disabled unless set to true. When enabled, the /debug/pprof
   # endpoints are registered; they only cost anything while being accessed.
   # Leaving this enabled paves the way for continuous profiling and feeding
@@ -72,7 +77,7 @@ api:
   # authn configures API keys. Without keys the API is open and the spec declares no
   # security. Once any key is configured (keys_file or keys), every operation except
   # /-/health, /-/ready and /-/info requires "Authorization: Bearer <key>". The docs,
-  # /metrics and /debug/pprof stay open
+  # /metrics and /debug/pprof stay open; set observability_addr to keep them off addr
   # authn:
   #   # keys_file names a file with one API key per line (# comments and blank lines are
   #   # skipped)

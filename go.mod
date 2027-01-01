@@ -17,7 +17,6 @@ require (
 	github.com/fako1024/httpc v1.1.3
 	github.com/fako1024/slimcap v1.0.12
 	github.com/gin-contrib/cors v1.7.7
-	github.com/gin-contrib/pprof v1.5.4
 	github.com/gin-gonic/gin v1.12.0
 	github.com/json-iterator/go v1.1.12
 	github.com/klauspost/compress v1.20.2
