@@ -42,7 +42,8 @@ func Execute() error {
 	if err != nil {
 		return err
 	}
-	rootCmd.AddCommand(serverCmd)
+
+	rootCmd.AddCommand(serverCmd, migrateCommand())
 
 	cobra.OnInitialize(func() { initConfig() })
 	cobra.OnInitialize(initLogger)

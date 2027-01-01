@@ -1,7 +1,7 @@
 package cmd
 
 const (
-	supportedCmds = "{server}"
+	supportedCmds = "{server|migrate-querier-config}"
 	helpBase      = `
   global-query ` + supportedCmds + `
 

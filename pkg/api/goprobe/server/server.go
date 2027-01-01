@@ -20,6 +20,7 @@ type Server struct {
 	dbPath         string
 	captureManager *capture.Manager
 	configMonitor  *config.Monitor
+	runnerOpts     []engine.RunnerOption
 
 	*server.DefaultServer
 }
@@ -31,10 +32,18 @@ var errAuthorizerUnsupported = errors.New("goProbe API server does not support a
 // New creates a new goprobe API server. It panics when an authorizer is configured, since
 // the sensor does not scope queries and must not pretend to
 func New(addr, dbPath string, captureManager *capture.Manager, configMonitor *config.Monitor, opts ...server.Option) *Server {
+	return NewWithRunnerOptions(addr, dbPath, captureManager, configMonitor, nil, opts...)
+}
+
+// NewWithRunnerOptions creates a new goprobe API server whose query runner additionally gets
+// runnerOpts, such as engine.WithHostID for tests running several sensors on one machine.
+// Like New, it panics when an authorizer is configured
+func NewWithRunnerOptions(addr, dbPath string, captureManager *capture.Manager, configMonitor *config.Monitor, runnerOpts []engine.RunnerOption, opts ...server.Option) *Server {
 	server := &Server{
 		dbPath:         dbPath,
 		captureManager: captureManager,
 		configMonitor:  configMonitor,
+		runnerOpts:     runnerOpts,
 		DefaultServer:  server.NewDefault(config.ServiceName, addr, opts...),
 	}
 	if _, ok := server.Authorizer(); ok {
@@ -63,6 +72,8 @@ func (server *Server) registerRoutes() {
 		sem := make(chan struct{}, maxConcurrentQueries)
 		opts = append(opts, engine.WithMaxConcurrent(sem))
 	}
+
+	opts = append(opts, server.runnerOpts...)
 	api.RegisterQueryAPI(server.API(),
 		fmt.Sprintf("goProbe/%s", version.Short()),
 		engine.NewQueryRunner(server.dbPath, opts...),

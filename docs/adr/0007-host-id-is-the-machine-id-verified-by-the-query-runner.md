@@ -94,7 +94,10 @@ there is one. When the reported hostname differs from the registered one,
 - Breaking for every deployment whose config is keyed by a name: each sensor
   returns an error until its entry is rekeyed by machine ID. The error states
   the ID to use. Alias entries are removed. Whatever feeds the authorizer has
-  to supply machine IDs.
+  to supply machine IDs. `global-query migrate-querier-config` rekeys an
+  existing config by the `host_id` each sensor reports. That reported value is
+  the reference; `/etc/machine-id`, `/var/lib/dbus/machine-id` and
+  `<db path>/host.id`, in that order, are only places to look it up.
 - Config keys are opaque. The `host` field is what keeps queries and the
   hosts panel readable.
 - The registered hostname is a hand-kept copy of a sensor fact. After a rename

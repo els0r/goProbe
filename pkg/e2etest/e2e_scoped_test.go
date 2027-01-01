@@ -38,9 +38,8 @@ const (
 // TestE2EDistributedScoped pins the wiring of the header authorizer into a real global-query:
 // a query for all hosts, sent with a scope naming two of three sensors, is answered with the
 // data of those two sensors only. The sensors run in this process and therefore share its
-// hostname, so the result rows and the successful per-host statuses carry a single hostname;
-// the excluded sensor shows neither in the rows, nor in the summary totals, nor as a status
-// keyed by its host ID
+// hostname; each reports its own host ID. The excluded sensor shows neither in the rows, nor in
+// the summary totals, nor as a status keyed by its host ID
 func TestE2EDistributedScoped(t *testing.T) {
 	// Reset all Prometheus counters for the next E2E test to avoid double counting
 	defer promMetrics.ResetCountersTestingOnly()
@@ -148,17 +147,19 @@ func TestE2EDistributedScoped(t *testing.T) {
 		}
 	}
 
-	// Rows carry the sensors' self-reported hostname, never a host ID
+	// Rows carry the sensors' self-reported hostname and the host ID of a sensor in the scope
 	hostname, err := os.Hostname()
 	require.NoError(t, err)
 	for _, row := range res.Rows {
 		assert.Equal(t, hostname, row.Labels.Hostname)
+		assert.Contains(t, scope, row.Labels.HostID)
 	}
 
-	// Successful statuses are keyed by hostname, failed ones by host ID: the sensors in the
-	// scope share this process' hostname, the excluded sensor must not show up at all
-	assert.Equal(t, results.HostsStatuses{hostname: {Code: types.StatusOK}}, res.HostsStatuses,
-		"statuses must hold the in-scope sensors' hostname only, nothing keyed by host ID %s", excluded)
+	// The statuses are keyed by the host IDs in the scope; the excluded sensor must not show up
+	assert.Equal(t, results.HostsStatuses{
+		scope[0]: {Code: types.StatusOK},
+		scope[1]: {Code: types.StatusOK},
+	}, res.HostsStatuses, "statuses must hold the in-scope host IDs only, nothing keyed by host ID %s", excluded)
 }
 
 // readPcap returns the contents of a (compressed) pcap test fixture

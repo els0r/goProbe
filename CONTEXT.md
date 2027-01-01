@@ -52,6 +52,10 @@ identifiers exist for a sensor and they are not interchangeable.
   The querier config can record it per sensor (`host:`); a query's host
   list may then name the sensor by it.
 
+- **Registry** — the querier config seen as the list of sensors
+  `global-query` knows: one entry per sensor, keyed by **Host ID**.
+  _Avoid_: endpoint list.
+
 - **Principal** — the opaque, non-secret identity of the caller. Used for audit
   only, never for the authorization decision.
   _Avoid_: user, tenant, caller ID.
@@ -88,9 +92,12 @@ Flagged ambiguities:
 - "tenant" was used for a group of principals sharing a fleet — resolved: it is
   not a goProbe concept. How principals group is internal to an **Authorizer**.
 - "host" was used for both **Host ID** and **Hostname** — resolved: these are
-  distinct namespaces and can differ for the same sensor.
+  distinct namespaces and can differ for the same sensor. In the querier config
+  and in `hosts_statuses`, `host` is the registered **Hostname**; in result rows
+  it is the reported one.
 - "Host ID" was used for an operator-chosen config key — resolved: it is the
-  sensor's machine ID. An operator registers it, they do not choose it.
+  sensor's machine ID. An operator registers it, they do not choose it
+  (ADR 0007).
 
 ## Query attributes
 

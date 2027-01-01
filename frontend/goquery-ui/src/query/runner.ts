@@ -1,13 +1,13 @@
 // QueryRunner — framework-free state machine orchestrating query Runs.
 // See CONTEXT.md (Run, Validation, Host Error) and docs/adr/0001-framework-free-query-runner.md.
 import { FlowRecord } from '../flows'
-import { SummarySchema } from '../api/domain'
+import { HostsStatuses, SummarySchema } from '../api/domain'
 import { QueryParamsUI } from './params'
 import { ApiError, isApiError, toApiError } from '../api/errors'
 
-export type RunPhase = 'idle' | 'validating' | 'running' | 'done' | 'error'
+export type { HostsStatuses }
 
-export type HostsStatuses = Record<string, { code?: string; message?: string }>
+export type RunPhase = 'idle' | 'validating' | 'running' | 'done' | 'error'
 
 export interface HostError {
   host?: string

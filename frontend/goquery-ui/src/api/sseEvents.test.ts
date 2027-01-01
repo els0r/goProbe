@@ -75,6 +75,19 @@ describe('interpretSSEEvent', () => {
     if (o.kind === 'partial') expect(o.meta).toMatchObject({ hostOkCount: 1, hostErrorCount: 1 })
   })
 
+  it('keeps the registered host of each host-ID keyed status', () => {
+    const statuses = {
+      'id-a': { code: 'ok', host: 'edge-a' },
+      'id-b': { code: 'error', message: 'unreachable', host: 'edge-b' },
+    }
+    const o = interpretSSEEvent({
+      event: 'finalResult',
+      data: JSON.stringify({ rows: [], hosts_statuses: statuses }),
+    })
+    expect(o.kind).toBe('final')
+    if (o.kind === 'final') expect(o.meta?.hostsStatuses).toEqual(statuses)
+  })
+
   it('treats an error event as a non-fatal Host Error outcome (not final)', () => {
     const o = interpretSSEEvent({ event: 'error', data: JSON.stringify({ message: 'host down', host: 'h1' }) })
     expect(o.kind).toBe('error')

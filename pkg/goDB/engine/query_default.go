@@ -21,6 +21,8 @@ import (
 type QueryRunner struct {
 	query  *goDB.Query
 	dbPath string
+	// hostID overrides the machine ID as the host ID of the rows (see WithHostID)
+	hostID string
 
 	keepAlive      time.Duration
 	sem            concurrency.Semaphore

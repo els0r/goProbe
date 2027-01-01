@@ -1,8 +1,18 @@
-hostA:
+# Each entry is keyed by the sensor's host ID: its machine ID, which the sensor reports as
+# host_id in every result row (e.g. `goQuery -i any -l 1 -n 1 --format json iface`). The keys
+# below are placeholders: replace them with the host_id your sensors report (in result rows,
+# in the output of `global-query migrate-querier-config`, which rekeys an existing config, or
+# in the verification error). On the machine, /etc/machine-id, /var/lib/dbus/machine-id and
+# <db path>/host.id, in that order, are places to look it up; the reported host_id decides.
+# global-query drops a result whose rows report another host ID. host is the hostname: a
+# selector for queries (`-q hostA`) and the label shown next to the host ID, never an identity.
+0123456789abcdef0123456789abcdef:
+  host: hostA
   addr: "unix:/var/run/goprobe"
   timeout: 5s
   log: true
-hostB:
+fedcba9876543210fedcba9876543210:
+  host: hostB
   addr: "192.0.2.10:8145"
   # key_file holds the API key hostB's goProbe requires (api.authn.keys / api.authn.keys_file),
   # sent as "Authorization: Bearer <key>". Use either key or key_file. The key is sent as-is,

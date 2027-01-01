@@ -1,4 +1,13 @@
-localhost:
+# Keyed by the sensor's host ID (its machine ID, reported as host_id in result rows). The key
+# is a placeholder: replace it with the host_id the sensor container reports, or run
+# `global-query migrate-querier-config` on this file. Until then, queries return a verification
+# error naming the host ID the sensor reports: that reported host_id is the one to use. To look
+# it up by hand, check /etc/machine-id, /var/lib/dbus/machine-id and <db path>/host.id, in that
+# order, as seen by the sensor container (mount the host's /etc/machine-id read-only, or keep
+# the DB path on the `db` volume, so it stays stable). host is a selector and label, never an
+# identity.
+0123456789abcdef0123456789abcdef:
+  host: localhost
   addr: 127.0.0.1:3005
   # the key from the sensor's API_AUTHN_KEYS in docker-compose.yaml
   key: 48fd01fa8f8b12a31fdc614c27c6c273459fe7755a141e9e8deed9f65123f97d
