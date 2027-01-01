@@ -105,6 +105,7 @@ const (
 
 	apiKey                             = "api"
 	flagAPIAddr                        = apiKey + ".addr"
+	flagAPIObservabilityAddr           = apiKey + ".observability_addr"
 	flagAPIMetrics                     = apiKey + ".metrics"
 	flagAPIDisableIfaceMetrics         = apiKey + ".disable_iface_metrics"
 	flagAPIProfiling                   = apiKey + ".profiling"
@@ -150,6 +151,7 @@ func registerFlags(cmd *cobra.Command, cfg *gpconf.Config) error {
 
 	// api config bindings (optional section)
 	pflags.StringVar(&cfg.API.Addr, flagAPIAddr, "", "API server address")
+	pflags.StringVar(&cfg.API.ObservabilityAddr, flagAPIObservabilityAddr, "", "address (host:port or unix:/path) serving /metrics and /debug/pprof without authentication, with or without "+flagAPIAddr+"; restrict access to it (empty = serve them on "+flagAPIAddr+")")
 	pflags.BoolVar(&cfg.API.Metrics, flagAPIMetrics, false, "enable API metrics")
 	pflags.BoolVar(&cfg.API.DisableIfaceMetrics, flagAPIDisableIfaceMetrics, false, "disable per-interface metrics")
 	pflags.BoolVar(&cfg.API.Profiling, flagAPIProfiling, false, "enable API profiling")
@@ -379,7 +381,7 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 		return fmt.Errorf("failed to create database directory: %w", err)
 	}
 
-	// Create a shared prometheus registry so that capture metrics and the API
+	// Create a shared prometheus registry so that capture metrics and the
 	// /metrics endpoint use the same registry.
 	var metricsRegistry *prometheus.Registry
 	var cmOpts []capture.ManagerOption
@@ -415,16 +417,16 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 		return fmt.Errorf("cannot monitor more than %d interfaces", capture.MaxIfaces)
 	}
 
-	// configure api server
-	var apiServer *gpserver.Server
-
 	// create server and start listening for requests
-	if cfg.API.Addr != "" {
-		apiServer = newAPIServer(ctx, cfg, captureManager, configMonitor, metricsRegistry)
-
-		// serve API
+	apiServer := newAPIServer(ctx, cfg, captureManager, configMonitor, metricsRegistry)
+	if apiServer != nil {
 		go func() {
-			logger.Info("starting API server", "addr", cfg.API.Addr)
+			if cfg.API.Addr != "" {
+				logger.Info("starting API server", "addr", cfg.API.Addr)
+			}
+			if cfg.API.ObservabilityAddr != "" {
+				logger.Info("starting observability server", "addr", cfg.API.ObservabilityAddr)
+			}
 			err := apiServer.Serve()
 			if err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Fatalf("failed to spawn goProbe API server: %s", err)
@@ -447,10 +449,7 @@ func run(ctx context.Context, cfg *gpconf.Config) error {
 	defer cancel()
 
 	// shut down running server resources, forcibly if need be
-	if cfg.API.Addr != "" && apiServer != nil {
-		// TODO: Technically this is a race condition (as detected by the race detector) because it accesses the
-		// underlying server being accessed in the (blocking) call to apiServer.Serve() - This is kind of by design
-		// but maybe there are ways to clean it up (not urgent, just a bit "unclean")
+	if apiServer != nil {
 		err := apiServer.Shutdown(fallbackCtx)
 		if err != nil {
 			return fmt.Errorf("forced shut down of goProbe API server: %w", err)
@@ -475,9 +474,14 @@ func newConfigMonitor(cfg *gpconf.Config) (*gpconf.Monitor, error) {
 	return configMonitor, nil
 }
 
-// newAPIServer returns the API server with every setting, the listener and the keys included,
-// taken from the startup configuration cfg
+// newAPIServer returns the API server with every setting, the listeners and the keys included,
+// taken from the startup configuration cfg. With only api.observability_addr set, the server
+// opens no API listener. It returns nil if neither address is set
 func newAPIServer(ctx context.Context, cfg *gpconf.Config, captureManager *capture.Manager, configMonitor *gpconf.Monitor, metricsRegistry *prometheus.Registry) *gpserver.Server {
+	if cfg.API.Addr == "" && cfg.API.ObservabilityAddr == "" {
+		return nil
+	}
+
 	opts := []server.Option{
 
 		// Set the release mode of GIN depending on the log level
@@ -490,17 +494,21 @@ func newAPIServer(ctx context.Context, cfg *gpconf.Config, captureManager *captu
 		// metrics for memory, cpu, gc performance, etc.
 		server.WithMetrics(cfg.API.Metrics, defaultRequestDurationHistogramBins...),
 		server.WithMetricsRegistry(metricsRegistry),
+		server.WithObservabilityAddr(cfg.API.ObservabilityAddr),
 
 		// enable global query rate limit if provided
 		server.WithQueryRateLimit(cfg.API.QueryRateLimit.MaxReqPerSecond, cfg.API.QueryRateLimit.MaxBurst, cfg.API.QueryRateLimit.MaxConcurrent),
 	}
 
-	logger := logging.FromContext(ctx)
-	if keys := cfg.API.Authn.Keys; len(keys) > 0 {
-		opts = append(opts, server.WithKeys(keys...))
-		logger.Info("API requires a key", "keys", len(keys))
-	} else {
-		logger.Warn("API is open: no API keys configured", "hint", "set "+flagAPIAuthnKeysFile+" or "+flagAPIAuthnKeys)
+	// without an API listener, there is nothing to secure
+	if cfg.API.Addr != "" {
+		logger := logging.FromContext(ctx)
+		if keys := cfg.API.Authn.Keys; len(keys) > 0 {
+			opts = append(opts, server.WithKeys(keys...))
+			logger.Info("API requires a key", "keys", len(keys))
+		} else {
+			logger.Warn("API is open: no API keys configured", "hint", "set "+flagAPIAuthnKeysFile+" or "+flagAPIAuthnKeys)
+		}
 	}
 
 	return gpserver.New(cfg.API.Addr, cfg.DB.Path, captureManager, configMonitor, opts...)

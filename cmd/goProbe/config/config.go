@@ -192,7 +192,10 @@ type QueryRateLimitConfig struct {
 
 // APIConfig stores goProbe's API configuration
 type APIConfig struct {
-	Addr                string               `json:"addr" yaml:"addr" mapstructure:"addr"`
+	Addr string `json:"addr" yaml:"addr" mapstructure:"addr"`
+	// ObservabilityAddr: address of the listener serving /metrics and /debug/pprof. If empty,
+	// the API listener serves them. It can be set without Addr
+	ObservabilityAddr   string               `json:"observability_addr" yaml:"observability_addr" mapstructure:"observability_addr"`
 	Metrics             bool                 `json:"metrics" yaml:"metrics" mapstructure:"metrics"`
 	DisableIfaceMetrics bool                 `json:"disable_iface_metrics" yaml:"disable_iface_metrics" mapstructure:"disable_iface_metrics"`
 	Profiling           bool                 `json:"profiling" yaml:"profiling" mapstructure:"profiling"`
@@ -218,9 +221,21 @@ func (l LogConfig) validate() error {
 var (
 	errorInvalidAPITimeout        = errors.New("the request timeout must be a positive number")
 	errorInvalidAPIQueryRateLimit = errors.New("the query rate limit values must both be positive numbers")
+	errorObservabilityAddrIsAPI   = errors.New("api.observability_addr must differ from api.addr")
+	errorObservabilityNothing     = errors.New("api.observability_addr is set, but there is nothing to serve: enable api.metrics or api.profiling")
 )
 
 func (a APIConfig) validate() error {
+	// the observability listener runs with or without the API
+	if a.ObservabilityAddr != "" {
+		if a.ObservabilityAddr == a.Addr {
+			return errorObservabilityAddrIsAPI
+		}
+		if !a.Metrics && !a.Profiling {
+			return errorObservabilityNothing
+		}
+	}
+
 	if a.Addr == "" {
 		return nil
 	}

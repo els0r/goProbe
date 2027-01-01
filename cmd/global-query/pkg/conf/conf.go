@@ -46,6 +46,7 @@ const (
 
 	serverKey                 = "server"
 	ServerAddr                = serverKey + ".addr"
+	ServerObservabilityAddr   = serverKey + ".observability_addr"
 	ServerShutdownGracePeriod = serverKey + ".shutdowngraceperiod"
 	ServerCORSOrigins         = serverKey + ".cors_origins"
 
